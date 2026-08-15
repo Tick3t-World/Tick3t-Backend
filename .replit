@@ -39,11 +39,11 @@ REDIS_URL = "redis://localhost:6379"
 
 [[ports]]
 localPort = 3000
-externalPort = 80
+externalPort = 3000
 
 [[ports]]
 localPort = 6379
-externalPort = 3000
+externalPort = 80
 
 [postMerge]
 path = "scripts/post-merge.sh"
