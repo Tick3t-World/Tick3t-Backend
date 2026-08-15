@@ -148,3 +148,68 @@ export async function getWalletBalance(address: string): Promise<string> {
   const balance = await tc.getBalance(Address.parse(address));
   return balance.toString();
 }
+
+// ─── TON payout: build phase (returns hash + cell without broadcasting) ───────
+// Callers must save the txHash durably BEFORE calling broadcastTonPayout,
+// so that if the broadcast succeeds but the subsequent DB write fails, the hash
+// is preserved for on-chain reconciliation.
+
+export async function prepareTonPayout(opts: {
+  toAddress: string;
+  nanotons: bigint; // 1 TON = 1_000_000_000 nanotons
+  memo?: string;
+}): Promise<{ txHash: string; _cell: Cell; _wallet: WalletContractV4 }> {
+  if (!config.ton.minterMnemonic) {
+    throw new Error('TON minter not configured — set TON_MINTER_MNEMONIC');
+  }
+
+  const tc = getClient();
+  const mnemonic = config.ton.minterMnemonic.trim().split(/\s+/);
+  const keyPair = await mnemonicToPrivateKey(mnemonic);
+  const wallet = WalletContractV4.create({ publicKey: keyPair.publicKey, workchain: 0 });
+  const walletContract = tc.open(wallet);
+
+  const toAddress = Address.parse(opts.toAddress);
+  const seqno = await walletContract.getSeqno();
+
+  const body = opts.memo
+    ? beginCell().storeUint(0, 32).storeStringTail(opts.memo).endCell()
+    : undefined;
+
+  const transferCell = walletContract.createTransfer({
+    secretKey: keyPair.secretKey,
+    seqno,
+    messages: [
+      internal({
+        to: toAddress,
+        value: opts.nanotons,
+        body,
+        bounce: false, // non-bounceable for user wallets
+      }),
+    ],
+  });
+
+  return { txHash: transferCell.hash().toString('hex'), _cell: transferCell, _wallet: wallet };
+}
+
+// ─── TON payout: broadcast phase ─────────────────────────────────────────────
+// Call only after saving txHash to the payout record.
+// The cell was signed at prepare-time and is ready to submit.
+
+export async function broadcastTonPayout(cell: Cell, wallet: WalletContractV4): Promise<void> {
+  const tc = getClient();
+  await tc.sendExternalMessage(wallet, cell);
+}
+
+// ─── Convenience wrapper (prepare + broadcast in one call) ───────────────────
+// Use only when you don't need durable pre-save semantics.
+
+export async function sendTonPayout(opts: {
+  toAddress: string;
+  nanotons: bigint;
+  memo?: string;
+}): Promise<{ txHash: string }> {
+  const { txHash, _cell, _wallet } = await prepareTonPayout(opts);
+  await broadcastTonPayout(_cell, _wallet);
+  return { txHash };
+}

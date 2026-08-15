@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { authenticate } from '../../middleware/authenticate';
 import { requireRole } from '../../middleware/requireRole';
 import * as adminService from '../../services/admin.service';
+import * as payoutService from '../../services/payout.service';
 
 export default async function adminRoutes(fastify: FastifyInstance) {
   fastify.addHook('preHandler', async (request, reply) => {
@@ -70,16 +71,34 @@ export default async function adminRoutes(fastify: FastifyInstance) {
   });
 
   // GET /admin/payouts/pending
-  fastify.get('/payouts/pending', async () => {
-    const prisma = (await import('../../lib/prisma')).default;
-    return prisma.payout.findMany({ where: { status: { in: ['pending', 'processing'] } }, include: { organizer: { include: { profile: true, organizerProfile: true } } }, orderBy: { requestedAt: 'asc' } });
+  fastify.get('/payouts/pending', async () => payoutService.listPendingPayouts());
+
+  // GET /admin/revenue — platform revenue summary
+  fastify.get('/revenue', async () => payoutService.getPlatformRevenueSummary());
+
+  // POST /admin/payouts/:id/process — approve/update a payout
+  fastify.post('/payouts/:id/process', async (request) => {
+    const { id } = request.params as { id: string };
+    const schema = z.object({
+      action: z.enum(['approve_ton', 'mark_processing', 'mark_completed', 'mark_failed']),
+      reference: z.string().optional(),
+    });
+    const input = schema.parse(request.body);
+    return payoutService.processPayout(id, input);
   });
 
-  // PATCH /admin/payouts/:id — process payout
+  // PATCH /admin/payouts/:id — legacy simple status update
   fastify.patch('/payouts/:id', async (request) => {
     const { id } = request.params as { id: string };
-    const { status, reference } = z.object({ status: z.enum(['processing', 'completed', 'failed']), reference: z.string().optional() }).parse(request.body);
-    const prisma = (await import('../../lib/prisma')).default;
-    return prisma.payout.update({ where: { id }, data: { status: status as any, reference, processedAt: status === 'completed' ? new Date() : undefined } });
+    const { status, reference } = z.object({
+      status: z.enum(['processing', 'completed', 'failed']),
+      reference: z.string().optional(),
+    }).parse(request.body);
+    const actionMap: Record<string, 'mark_processing' | 'mark_completed' | 'mark_failed'> = {
+      processing: 'mark_processing',
+      completed: 'mark_completed',
+      failed: 'mark_failed',
+    };
+    return payoutService.processPayout(id, { action: actionMap[status], reference });
   });
 }

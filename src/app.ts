@@ -20,6 +20,7 @@ import tonRoutes from './routes/ton';
 import vouchRoutes from './routes/vouch';
 import developerRoutes from './routes/developer';
 import adminRoutes from './routes/admin';
+import accountRoutes from './routes/account';
 import vouchWsRoutes from './routes/vouch/websocket';
 
 export async function buildApp() {
@@ -140,6 +141,7 @@ export async function buildApp() {
   await app.register(vouchRoutes, { prefix: '/vouch' });
   await app.register(developerRoutes, { prefix: '/developer' });
   await app.register(adminRoutes, { prefix: '/admin' });
+  await app.register(accountRoutes, { prefix: '/account' });
   await app.register(vouchWsRoutes, { prefix: '/ws' });
 
   return app;

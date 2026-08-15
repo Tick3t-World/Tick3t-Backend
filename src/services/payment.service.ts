@@ -3,6 +3,7 @@ import prisma from '../lib/prisma';
 import { initiatePaynowPayment, queryPaynowStatus, verifyPaynowWebhook } from '../lib/paynow';
 import { issueTickets } from './ticket.service';
 import { completeResalePurchase } from './marketplace.service';
+import { calculateFeeBreakdown } from './payout.service';
 
 // ─── Initiate PayNow payment (primary ticket purchase) ───────────────────────
 
@@ -120,9 +121,22 @@ async function fulfillTicketPurchase(payment: {
       paymentId: payment.id,
     });
 
+    // Record fee breakdown — recipientId is the event organiser
+    const event = await prisma.event.findUnique({
+      where: { id: payment.eventId! },
+      select: { organizerId: true },
+    });
+    const { platformFeeAmount, recipientAmount } = calculateFeeBreakdown(Number(payment.amount));
+
     await prisma.payment.update({
       where: { id: payment.id },
-      data: { status: 'completed', ticketIdsJson: tickets.map((t) => t.id) as any },
+      data: {
+        status: 'completed',
+        ticketIdsJson: tickets.map((t) => t.id) as any,
+        platformFeeAmount,
+        recipientId: event?.organizerId ?? null,
+        recipientAmount,
+      },
     });
 
     return { tickets: tickets.map((t) => t.id) };
@@ -244,43 +258,7 @@ export async function handlePaynowWebhook(body: Record<string, string>) {
   return { received: true };
 }
 
-// ─── Request payout ───────────────────────────────────────────────────────────
+// ─── Payout helpers — delegated to payout.service ────────────────────────────
+// Kept here for backwards compatibility with existing route imports.
 
-export async function requestPayout(organizerId: string, input: {
-  amount: number;
-  method: 'ton_wallet' | 'bank_transfer';
-  notes?: string;
-}) {
-  // Verify user is an organizer
-  const profile = await prisma.organizerProfile.findUnique({ where: { id: organizerId } });
-  if (!profile) throw Object.assign(new Error('Organizer profile not found'), { statusCode: 403 });
-
-  return prisma.payout.create({
-    data: {
-      organizerId,
-      amount: input.amount,
-      currency: 'USD',
-      method: input.method,
-      status: 'pending',
-      notes: input.notes,
-    },
-  });
-}
-
-export async function getOrganizerPayouts(organizerId: string) {
-  const [payouts, stats, completedStats] = await Promise.all([
-    prisma.payout.findMany({
-      where: { organizerId },
-      orderBy: { requestedAt: 'desc' },
-      take: 50,
-    }),
-    prisma.payout.aggregate({ where: { organizerId }, _sum: { amount: true } }),
-    prisma.payout.aggregate({ where: { organizerId, status: 'completed' }, _sum: { amount: true } }),
-  ]);
-
-  return {
-    payouts,
-    totalRequested: Number(stats._sum?.amount ?? 0),
-    totalPaidOut: Number(completedStats._sum?.amount ?? 0),
-  };
-}
+export { requestPayout, getPayoutHistory as getOrganizerPayouts } from './payout.service';

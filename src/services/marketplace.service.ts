@@ -3,6 +3,7 @@ import prisma from '../lib/prisma';
 import { dispatchEmail } from '../lib/queue';
 import { offerReceivedTemplate } from '../lib/email';
 import { initiatePaynowPayment } from '../lib/paynow';
+import { calculateFeeBreakdown } from './payout.service';
 
 // ─── List marketplace listings ────────────────────────────────────────────────
 
@@ -351,9 +352,19 @@ export async function completeResalePurchase(paymentId: string): Promise<void> {
         completedAt: new Date(),
       },
     });
+
+    // Record fee breakdown — seller is the recipient for marketplace sales
+    const { platformFeeAmount, recipientAmount } = calculateFeeBreakdown(Number(payment.amount));
+
     await tx.payment.update({
       where: { id: paymentId },
-      data: { status: 'completed', ticketIdsJson: [ticketId] as any },
+      data: {
+        status: 'completed',
+        ticketIdsJson: [ticketId] as any,
+        platformFeeAmount,
+        recipientId: sellerId,
+        recipientAmount,
+      },
     });
   });
 }

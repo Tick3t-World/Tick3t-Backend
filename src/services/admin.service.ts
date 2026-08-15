@@ -1,5 +1,6 @@
 import prisma from '../lib/prisma';
 import { dispatchEmail } from '../lib/queue';
+import { getPlatformRevenueSummary } from './payout.service';
 
 export async function listUsers(page = 1, limit = 50, search?: string) {
   const skip = (page - 1) * Math.min(limit, 100);
@@ -65,18 +66,19 @@ export async function verifyOrganizer(organizerId: string, status: 'verified' | 
 }
 
 export async function getPlatformStats() {
-  const [users, events, tickets, payments] = await Promise.all([
+  const thisMonth = new Date();
+  thisMonth.setDate(1);
+  thisMonth.setHours(0, 0, 0, 0);
+
+  const [users, events, tickets, payments, activeEvents, newUsersThisMonth, revenue] = await Promise.all([
     prisma.user.count(),
     prisma.event.count(),
     prisma.ticket.count(),
     prisma.payment.aggregate({ where: { status: 'completed' }, _sum: { amount: true }, _count: true }),
+    prisma.event.count({ where: { status: 'published' } }),
+    prisma.user.count({ where: { createdAt: { gte: thisMonth } } }),
+    getPlatformRevenueSummary(),
   ]);
-
-  const activeEvents = await prisma.event.count({ where: { status: 'published' } });
-  const thisMonth = new Date();
-  thisMonth.setDate(1);
-  thisMonth.setHours(0, 0, 0, 0);
-  const newUsersThisMonth = await prisma.user.count({ where: { createdAt: { gte: thisMonth } } });
 
   return {
     totalUsers: users,
@@ -86,5 +88,6 @@ export async function getPlatformStats() {
     totalTicketsSold: tickets,
     totalRevenue: Number(payments._sum.amount ?? 0),
     totalPayments: payments._count,
+    revenue,
   };
 }

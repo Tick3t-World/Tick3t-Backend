@@ -120,6 +120,24 @@ async function main() {
   });
   console.log('✅ Demo event:', techConf.title, '(code:', techConf.eventCode + ')');
 
+  // ─── Demo payout record ────────────────────────────────────────────────────
+  await prisma.payout.upsert({
+    where: { id: 'demo-payout-001' },
+    update: {},
+    create: {
+      id: 'demo-payout-001',
+      recipientId: organizer.id,
+      recipientType: 'organizer',
+      amount: 142.50,
+      currency: 'USD',
+      method: 'bank_transfer',
+      status: 'completed',
+      notes: 'Demo payout for Harare Jazz Night ticket sales',
+      processedAt: new Date(),
+    },
+  });
+  console.log('✅ Demo payout record created');
+
   console.log('\n🎉 Seed complete!');
   console.log('\nDemo credentials:');
   console.log('  Admin:     admin@tick3t.co     / Admin@123456');

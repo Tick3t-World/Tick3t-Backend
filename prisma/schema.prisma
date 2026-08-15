@@ -117,6 +117,11 @@ enum PayoutStatus {
   failed
 }
 
+enum PayoutRecipientType {
+  organizer
+  seller
+}
+
 enum StaffRole {
   admin
   supervisor
@@ -195,6 +200,7 @@ model User {
   listings            MarketplaceListing[]
   offers              MarketplaceOffer[]
   payments            Payment[]
+  paymentsReceived    Payment[]    @relation("PaymentRecipient")
   payouts             Payout[]
   staffAssignments    EventStaff[]
   scanLogs            ScanLog[]
@@ -452,37 +458,45 @@ model Payment {
   currency          String        @default("USD")
   paymentMethod     PaymentMethod
   providerReference String?
-  paynowPollUrl       String?
-  paynowRedirectUrl   String?
+  paynowPollUrl     String?
+  paynowRedirectUrl String?
   status            PaymentStatus @default(pending)
+  // Fee breakdown — populated when payment is confirmed
+  platformFeeAmount Decimal?      @db.Decimal(10, 2)   // 5% platform cut
+  recipientId       String?                             // organizer or seller userId
+  recipientAmount   Decimal?      @db.Decimal(10, 2)   // 95% owed to recipient
   ticketIdsJson     Json?
   metadataJson      Json?
   createdAt         DateTime      @default(now())
   updatedAt         DateTime      @updatedAt
 
-  user User @relation(fields: [userId], references: [id])
+  user      User  @relation(fields: [userId], references: [id])
+  recipient User? @relation("PaymentRecipient", fields: [recipientId], references: [id])
 
   @@index([userId])
   @@index([status])
+  @@index([recipientId])
   @@index([providerReference])
   @@map("payments")
 }
 
 model Payout {
-  id          String       @id @default(cuid())
-  organizerId String
-  amount      Decimal      @db.Decimal(10, 2)
-  currency    String       @default("USD")
-  method      PayoutMethod
-  status      PayoutStatus @default(pending)
-  reference   String?
-  notes       String?
-  requestedAt DateTime     @default(now())
-  processedAt DateTime?
+  id            String              @id @default(cuid())
+  recipientId   String
+  recipientType PayoutRecipientType
+  amount        Decimal             @db.Decimal(10, 2)
+  currency      String              @default("USD")
+  method        PayoutMethod
+  status        PayoutStatus        @default(pending)
+  reference     String?
+  notes         String?
+  tonTxHash     String?             // populated after TON transfer
+  requestedAt   DateTime            @default(now())
+  processedAt   DateTime?
 
-  organizer User @relation(fields: [organizerId], references: [id])
+  recipient User @relation(fields: [recipientId], references: [id])
 
-  @@index([organizerId])
+  @@index([recipientId])
   @@map("payouts")
 }
 
