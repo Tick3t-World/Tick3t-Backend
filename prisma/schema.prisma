@@ -1,0 +1,694 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ─── Enums ──────────────────────────────────────────────────────────────────
+
+enum AppRole {
+  user
+  organizer
+  admin
+}
+
+enum VerificationStatus {
+  unverified
+  pending
+  verified
+  rejected
+}
+
+enum EventStatus {
+  draft
+  published
+  cancelled
+  completed
+}
+
+enum EventCategory {
+  music
+  sports
+  arts
+  tech
+  food
+  business
+  education
+  charity
+  other
+}
+
+enum TicketTierType {
+  general
+  vip
+  early_bird
+  group
+  student
+}
+
+enum TicketCategory {
+  concert
+  membership
+  course
+  giftcard
+  badge
+}
+
+enum TicketStatus {
+  valid
+  used
+  cancelled
+  transferred
+}
+
+enum TransferType {
+  gift
+  sale
+}
+
+enum TransferStatus {
+  pending
+  completed
+  cancelled
+}
+
+enum ListingStatus {
+  active
+  reserved  // listing locked while an accepted offer awaits payment; blocks direct buy
+  sold
+  cancelled
+  expired
+}
+
+enum OfferStatus {
+  pending
+  accepted
+  rejected
+  withdrawn
+}
+
+enum PaymentMethod {
+  paynow_zw
+  ton_crypto
+  bank_transfer
+  free
+}
+
+enum PaymentStatus {
+  pending
+  processing
+  completed
+  failed
+  refunded
+}
+
+enum PayoutMethod {
+  ton_wallet
+  bank_transfer
+}
+
+enum PayoutStatus {
+  pending
+  processing
+  completed
+  failed
+}
+
+enum StaffRole {
+  admin
+  supervisor
+  validator
+}
+
+enum StaffStatus {
+  active
+  inactive
+}
+
+enum ScanResult {
+  valid
+  invalid
+  suspicious
+}
+
+enum FlagPriority {
+  high
+  medium
+  low
+}
+
+enum FlagStatus {
+  open
+  resolved
+}
+
+enum TeamAction {
+  scan
+  flag
+  login
+  logout
+  join
+}
+
+enum WebhookStatus {
+  pending
+  delivered
+  failed
+}
+
+enum NotificationType {
+  ticket_purchased
+  ticket_transferred
+  event_reminder
+  payout_processed
+  offer_received
+  offer_accepted
+  offer_rejected
+  organizer_verified
+  scan_flagged
+}
+
+// ─── Auth & Users ────────────────────────────────────────────────────────────
+
+model User {
+  id              String   @id @default(cuid())
+  email           String   @unique
+  passwordHash    String?
+  googleId        String?  @unique
+  telegramId      String?  @unique
+  emailVerifiedAt DateTime?
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  profile             Profile?
+  role                UserRole?
+  organizerProfile    OrganizerProfile?
+  refreshTokens       RefreshToken[]
+  passwordResets      PasswordResetToken[]
+  ticketsOwned        Ticket[]              @relation("TicketOwner")
+  ticketsPurchased    Ticket[]              @relation("TicketPurchaser")
+  transfersFrom       TicketTransfer[]      @relation("TransferFrom")
+  transfersTo         TicketTransfer[]      @relation("TransferTo")
+  listings            MarketplaceListing[]
+  offers              MarketplaceOffer[]
+  payments            Payment[]
+  payouts             Payout[]
+  staffAssignments    EventStaff[]
+  scanLogs            ScanLog[]
+  flaggedTickets      FlaggedTicket[]       @relation("FlaggedBy")
+  resolvedFlags       FlaggedTicket[]       @relation("ResolvedBy")
+  teamActivities      TeamActivity[]
+  apiKeys             ApiKey[]
+  webhooks            Webhook[]
+  reviews             EventReview[]
+  waitlistEntries     WaitlistEntry[]
+  notifications       Notification[]
+
+  @@map("users")
+}
+
+model Profile {
+  id             String   @id
+  displayName    String?
+  avatarUrl      String?
+  phone          String?
+  bio            String?
+  tonWalletAddress String?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  user User @relation(fields: [id], references: [id], onDelete: Cascade)
+
+  @@map("profiles")
+}
+
+model UserRole {
+  id        String   @id @default(cuid())
+  userId    String   @unique
+  role      AppRole  @default(user)
+  createdAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("user_roles")
+}
+
+model OrganizerProfile {
+  id                 String             @id
+  businessName       String?
+  businessLogoUrl    String?
+  paynowMerchantId   String?
+  contactEmail       String?
+  contactPhone       String?
+  tonWalletAddress   String?
+  bankDetails        Json?
+  verificationStatus VerificationStatus @default(unverified)
+  verifiedAt         DateTime?
+  createdAt          DateTime           @default(now())
+  updatedAt          DateTime           @updatedAt
+
+  user   User    @relation(fields: [id], references: [id], onDelete: Cascade)
+  events Event[]
+
+  @@map("organizer_profiles")
+}
+
+model RefreshToken {
+  id        String   @id @default(cuid())
+  userId    String
+  tokenHash String   @unique
+  expiresAt DateTime
+  revokedAt DateTime?
+  createdAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("refresh_tokens")
+}
+
+model PasswordResetToken {
+  id        String   @id @default(cuid())
+  userId    String
+  tokenHash String   @unique
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("password_reset_tokens")
+}
+
+// ─── Events ──────────────────────────────────────────────────────────────────
+
+model Event {
+  id             String        @id @default(cuid())
+  organizerId    String
+  title          String
+  description    String?
+  category       EventCategory @default(other)
+  coverImageUrl  String?
+  venueName      String?
+  venueAddress   String?
+  locationCity   String?
+  locationCountry String?
+  startsAt       DateTime
+  endsAt         DateTime?
+  status         EventStatus   @default(draft)
+  totalCapacity  Int
+  eventCode      String        @unique @db.Char(6)
+  settings       Json          @default("{}")
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
+
+  organizer       OrganizerProfile   @relation(fields: [organizerId], references: [id])
+  ticketTiers     TicketTier[]
+  tickets         Ticket[]
+  staff           EventStaff[]
+  scanLogs        ScanLog[]
+  flaggedTickets  FlaggedTicket[]
+  teamActivities  TeamActivity[]
+  webhooks        Webhook[]
+  reviews         EventReview[]
+  waitlist        WaitlistEntry[]
+
+  @@index([organizerId])
+  @@index([status])
+  @@index([startsAt])
+  @@index([category])
+  @@map("events")
+}
+
+model TicketTier {
+  id           String         @id @default(cuid())
+  eventId      String
+  name         String
+  description  String?
+  tierType     TicketTierType @default(general)
+  price        Decimal        @db.Decimal(10, 2)
+  currency     String         @default("USD")
+  totalSupply  Int
+  remainingSupply Int
+  perksJson    Json?
+  saleStartsAt DateTime?
+  saleEndsAt   DateTime?
+  createdAt    DateTime       @default(now())
+  updatedAt    DateTime       @updatedAt
+
+  event   Event    @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  tickets Ticket[]
+
+  @@index([eventId])
+  @@map("ticket_tiers")
+}
+
+// ─── Tickets ─────────────────────────────────────────────────────────────────
+
+model Ticket {
+  id                   String         @id @default(cuid())
+  eventId              String
+  ticketTierId         String
+  ownerId              String
+  purchaserId          String
+  status               TicketStatus   @default(valid)
+  category             TicketCategory @default(concert)
+  tonNftAddress        String?
+  tonCollectionAddress String?
+  tonTxHash            String?
+  qrCodeSecret         String         @unique
+  seatInfo             String?
+  purchasePrice        Decimal        @db.Decimal(10, 2)
+  originalPrice        Decimal        @db.Decimal(10, 2)
+  metadataJson         Json?
+  createdAt            DateTime       @default(now())
+  usedAt               DateTime?
+
+  event       Event          @relation(fields: [eventId], references: [id])
+  ticketTier  TicketTier     @relation(fields: [ticketTierId], references: [id])
+  owner       User           @relation("TicketOwner", fields: [ownerId], references: [id])
+  purchaser   User           @relation("TicketPurchaser", fields: [purchaserId], references: [id])
+  transfersFrom TicketTransfer[] @relation("TransferTicket")
+  listing       MarketplaceListing?
+  scanLogs      ScanLog[]
+  flaggedTickets FlaggedTicket[]
+
+  @@index([ownerId])
+  @@index([eventId])
+  @@index([status])
+  @@index([qrCodeSecret])
+  @@map("tickets")
+}
+
+model TicketTransfer {
+  id           String         @id @default(cuid())
+  ticketId     String
+  fromUserId   String
+  toUserId     String
+  transferType TransferType
+  salePrice    Decimal?       @db.Decimal(10, 2)
+  status       TransferStatus @default(pending)
+  createdAt    DateTime       @default(now())
+  completedAt  DateTime?
+
+  ticket   Ticket @relation("TransferTicket", fields: [ticketId], references: [id])
+  fromUser User   @relation("TransferFrom", fields: [fromUserId], references: [id])
+  toUser   User   @relation("TransferTo", fields: [toUserId], references: [id])
+
+  @@index([ticketId])
+  @@map("ticket_transfers")
+}
+
+// ─── Marketplace ─────────────────────────────────────────────────────────────
+
+model MarketplaceListing {
+  id          String        @id @default(cuid())
+  ticketId    String        @unique
+  sellerId    String
+  askingPrice Decimal       @db.Decimal(10, 2)
+  currency    String        @default("USD")
+  status      ListingStatus @default(active)
+  description String?
+  listedAt    DateTime      @default(now())
+  expiresAt   DateTime?
+  soldAt      DateTime?
+
+  ticket  Ticket             @relation(fields: [ticketId], references: [id])
+  seller  User               @relation(fields: [sellerId], references: [id])
+  offers  MarketplaceOffer[]
+
+  @@index([sellerId])
+  @@index([status])
+  @@map("marketplace_listings")
+}
+
+model MarketplaceOffer {
+  id          String      @id @default(cuid())
+  listingId   String
+  buyerId     String
+  offerAmount Decimal     @db.Decimal(10, 2)
+  note        String?
+  status      OfferStatus @default(pending)
+  createdAt   DateTime    @default(now())
+  respondedAt DateTime?
+
+  listing MarketplaceListing @relation(fields: [listingId], references: [id], onDelete: Cascade)
+  buyer   User               @relation(fields: [buyerId], references: [id])
+
+  @@index([listingId])
+  @@index([buyerId])
+  @@map("marketplace_offers")
+}
+
+// ─── Payments ────────────────────────────────────────────────────────────────
+
+model Payment {
+  id                String        @id @default(cuid())
+  userId            String
+  eventId           String?
+  amount            Decimal       @db.Decimal(10, 2)
+  currency          String        @default("USD")
+  paymentMethod     PaymentMethod
+  providerReference String?
+  paynowPollUrl       String?
+  paynowRedirectUrl   String?
+  status            PaymentStatus @default(pending)
+  ticketIdsJson     Json?
+  metadataJson      Json?
+  createdAt         DateTime      @default(now())
+  updatedAt         DateTime      @updatedAt
+
+  user User @relation(fields: [userId], references: [id])
+
+  @@index([userId])
+  @@index([status])
+  @@index([providerReference])
+  @@map("payments")
+}
+
+model Payout {
+  id          String       @id @default(cuid())
+  organizerId String
+  amount      Decimal      @db.Decimal(10, 2)
+  currency    String       @default("USD")
+  method      PayoutMethod
+  status      PayoutStatus @default(pending)
+  reference   String?
+  notes       String?
+  requestedAt DateTime     @default(now())
+  processedAt DateTime?
+
+  organizer User @relation(fields: [organizerId], references: [id])
+
+  @@index([organizerId])
+  @@map("payouts")
+}
+
+// ─── Vouch ───────────────────────────────────────────────────────────────────
+
+model EventStaff {
+  id            String      @id @default(cuid())
+  eventId       String
+  userId        String
+  role          StaffRole   @default(validator)
+  gateAssignment String?
+  status        StaffStatus @default(active)
+  joinedViaCode Boolean     @default(false)
+  joinedAt      DateTime    @default(now())
+  lastActivityAt DateTime?
+  scanCount     Int         @default(0)
+
+  event Event @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  user  User  @relation(fields: [userId], references: [id])
+
+  @@unique([eventId, userId])
+  @@index([eventId])
+  @@map("event_staff")
+}
+
+model ScanLog {
+  id          String     @id @default(cuid())
+  ticketId    String?
+  eventId     String
+  scannerId   String
+  gateLocation String?
+  result      ScanResult
+  reason      String?
+  rawPayload  String?
+  deviceInfo  Json?
+  syncedAt    DateTime?
+  createdAt   DateTime   @default(now())
+
+  ticket  Ticket? @relation(fields: [ticketId], references: [id])
+  event   Event   @relation(fields: [eventId], references: [id])
+  scanner User    @relation(fields: [scannerId], references: [id])
+
+  @@index([eventId])
+  @@index([ticketId])
+  @@index([scannerId])
+  @@map("scan_logs")
+}
+
+model FlaggedTicket {
+  id           String       @id @default(cuid())
+  ticketId     String
+  eventId      String
+  flaggedById  String
+  reason       String
+  scanCount    Int          @default(1)
+  priority     FlagPriority @default(medium)
+  status       FlagStatus   @default(open)
+  resolvedById String?
+  resolvedAt   DateTime?
+  notes        String?
+  createdAt    DateTime     @default(now())
+
+  ticket     Ticket  @relation(fields: [ticketId], references: [id])
+  event      Event   @relation(fields: [eventId], references: [id])
+  flaggedBy  User    @relation("FlaggedBy", fields: [flaggedById], references: [id])
+  resolvedBy User?   @relation("ResolvedBy", fields: [resolvedById], references: [id])
+
+  @@index([eventId])
+  @@index([status])
+  @@map("flagged_tickets")
+}
+
+model TeamActivity {
+  id        String     @id @default(cuid())
+  eventId   String
+  staffId   String
+  action    TeamAction
+  detailsJson Json?
+  createdAt DateTime   @default(now())
+
+  event Event @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  staff User  @relation(fields: [staffId], references: [id])
+
+  @@index([eventId])
+  @@index([staffId])
+  @@map("team_activities")
+}
+
+model OfflineScanQueue {
+  id        String     @id @default(cuid())
+  staffId   String
+  eventId   String
+  payload   Json
+  synced    Boolean    @default(false)
+  syncedAt  DateTime?
+  createdAt DateTime   @default(now())
+
+  @@index([staffId, synced])
+  @@map("offline_scan_queue")
+}
+
+// ─── Developer Portal ────────────────────────────────────────────────────────
+
+model ApiKey {
+  id         String   @id @default(cuid())
+  userId     String
+  name       String
+  keyPrefix  String   @db.Char(8)
+  keyHash    String   @unique
+  scopesJson Json     @default("[]")
+  isActive   Boolean  @default(true)
+  lastUsedAt DateTime?
+  createdAt  DateTime @default(now())
+
+  user              User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  webhookDeliveries WebhookDelivery[]
+
+  @@index([userId])
+  @@index([keyHash])
+  @@map("api_keys")
+}
+
+model Webhook {
+  id        String   @id @default(cuid())
+  userId    String
+  eventId   String?
+  url       String
+  eventsJson Json    @default("[]")
+  secretHash String
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now())
+
+  user      User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  event     Event?            @relation(fields: [eventId], references: [id])
+  deliveries WebhookDelivery[]
+
+  @@index([userId])
+  @@map("webhooks")
+}
+
+model WebhookDelivery {
+  id            String        @id @default(cuid())
+  webhookId     String
+  apiKeyId      String?
+  payloadJson   Json
+  status        WebhookStatus @default(pending)
+  attempts      Int           @default(0)
+  lastAttemptAt DateTime?
+  responseCode  Int?
+  responseBody  String?
+  createdAt     DateTime      @default(now())
+
+  webhook Webhook @relation(fields: [webhookId], references: [id], onDelete: Cascade)
+  apiKey  ApiKey? @relation(fields: [apiKeyId], references: [id])
+
+  @@index([webhookId])
+  @@map("webhook_deliveries")
+}
+
+// ─── Social / UX ─────────────────────────────────────────────────────────────
+
+model EventReview {
+  id           String   @id @default(cuid())
+  eventId      String
+  userId       String
+  rating       Int      @db.SmallInt
+  comment      String?
+  helpfulCount Int      @default(0)
+  createdAt    DateTime @default(now())
+
+  event Event @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  user  User  @relation(fields: [userId], references: [id])
+
+  @@unique([eventId, userId])
+  @@index([eventId])
+  @@map("event_reviews")
+}
+
+model WaitlistEntry {
+  id           String   @id @default(cuid())
+  eventId      String
+  ticketTierId String?
+  userId       String?
+  email        String
+  createdAt    DateTime @default(now())
+
+  event Event @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  user  User? @relation(fields: [userId], references: [id])
+
+  @@unique([eventId, email])
+  @@index([eventId])
+  @@map("waitlist_entries")
+}
+
+model Notification {
+  id        String           @id @default(cuid())
+  userId    String
+  type      NotificationType
+  title     String
+  body      String
+  dataJson  Json?
+  readAt    DateTime?
+  createdAt DateTime         @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, readAt])
+  @@map("notifications")
+}

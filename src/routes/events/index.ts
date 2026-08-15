@@ -1,0 +1,205 @@
+import { FastifyInstance } from 'fastify';
+import { z } from 'zod';
+import { authenticate, optionalAuthenticate } from '../../middleware/authenticate';
+import { requireRole } from '../../middleware/requireRole';
+import * as eventService from '../../services/event.service';
+
+const createEventSchema = z.object({
+  title: z.string().min(3).max(200),
+  description: z.string().max(5000).optional(),
+  category: z.enum(['music','sports','arts','tech','food','business','education','charity','other']).optional(),
+  coverImageUrl: z.string().url().optional(),
+  venueName: z.string().max(200).optional(),
+  venueAddress: z.string().max(500).optional(),
+  locationCity: z.string().max(100).optional(),
+  locationCountry: z.string().max(100).optional(),
+  startsAt: z.string().datetime(),
+  endsAt: z.string().datetime().optional(),
+  totalCapacity: z.number().int().positive(),
+  settings: z.record(z.unknown()).optional(),
+});
+
+const tierSchema = z.object({
+  name: z.string().min(1).max(100),
+  description: z.string().max(500).optional(),
+  tierType: z.enum(['general','vip','early_bird','group','student']).optional(),
+  price: z.number().nonnegative(),
+  currency: z.string().default('USD'),
+  totalSupply: z.number().int().positive(),
+  perks: z.array(z.unknown()).optional(),
+  saleStartsAt: z.string().datetime().optional(),
+  saleEndsAt: z.string().datetime().optional(),
+});
+
+// ─── Helper: assert caller owns or can admin an event ─────────────────────────
+async function assertEventOwner(eventId: string, userId: string, role: string) {
+  const prisma = (await import('../../lib/prisma')).default;
+  const event = await prisma.event.findUnique({ where: { id: eventId } });
+  if (!event) throw Object.assign(new Error('Event not found'), { statusCode: 404 });
+  if (role !== 'admin' && event.organizerId !== userId) {
+    throw Object.assign(new Error('Forbidden'), { statusCode: 403 });
+  }
+  return event;
+}
+
+export default async function eventRoutes(fastify: FastifyInstance) {
+  // GET /events — public
+  fastify.get('/', { preHandler: optionalAuthenticate }, async (request) => {
+    const filters = z.object({
+      category: z.string().optional(),
+      locationCity: z.string().optional(),
+      search: z.string().optional(),
+      dateFrom: z.string().optional(),
+      dateTo: z.string().optional(),
+      priceMin: z.coerce.number().optional(),
+      priceMax: z.coerce.number().optional(),
+      page: z.coerce.number().default(1),
+      limit: z.coerce.number().default(20),
+    }).parse(request.query);
+    return eventService.listEvents(filters);
+  });
+
+  // GET /events/:id — public
+  fastify.get('/:id', { preHandler: optionalAuthenticate }, async (request) => {
+    const { id } = request.params as { id: string };
+    return eventService.getEvent(id, request.user?.sub);
+  });
+
+  // POST /events — organizer+
+  fastify.post('/', { preHandler: [authenticate, requireRole('organizer', 'admin')] }, async (request, reply) => {
+    const input = createEventSchema.parse(request.body);
+    const event = await eventService.createEvent(request.user!.sub, input);
+    return reply.status(201).send(event);
+  });
+
+  // PUT /events/:id — must own the event
+  fastify.put('/:id', { preHandler: [authenticate, requireRole('organizer', 'admin')] }, async (request) => {
+    const { id } = request.params as { id: string };
+    await assertEventOwner(id, request.user!.sub, request.user!.role);
+    return eventService.updateEvent(id, request.user!.sub, request.body as any);
+  });
+
+  // POST /events/:id/publish — must own the event
+  fastify.post('/:id/publish', { preHandler: [authenticate, requireRole('organizer', 'admin')] }, async (request) => {
+    const { id } = request.params as { id: string };
+    await assertEventOwner(id, request.user!.sub, request.user!.role);
+    return eventService.publishEvent(id, request.user!.sub);
+  });
+
+  // POST /events/:id/cancel — must own or be admin
+  fastify.post('/:id/cancel', { preHandler: authenticate }, async (request) => {
+    const { id } = request.params as { id: string };
+    const isAdmin = request.user!.role === 'admin';
+    return eventService.cancelEvent(id, request.user!.sub, isAdmin);
+  });
+
+  // GET /events/:id/attendees — must own the event
+  fastify.get('/:id/attendees', { preHandler: [authenticate, requireRole('organizer', 'admin')] }, async (request) => {
+    const { id } = request.params as { id: string };
+    const { page, limit } = z.object({ page: z.coerce.number().default(1), limit: z.coerce.number().default(50) }).parse(request.query);
+    return eventService.getEventAttendees(id, request.user!.sub, page, limit);
+  });
+
+  // GET /events/:id/analytics — must own the event
+  fastify.get('/:id/analytics', { preHandler: [authenticate, requireRole('organizer', 'admin')] }, async (request) => {
+    const { id } = request.params as { id: string };
+    await assertEventOwner(id, request.user!.sub, request.user!.role);
+    return eventService.getOrganizerAnalytics(request.user!.sub);
+  });
+
+  // ─── Ticket Tiers ──────────────────────────────────────────────────────────
+
+  // GET /events/:id/tiers — public
+  fastify.get('/:id/tiers', async (request) => {
+    const { id } = request.params as { id: string };
+    const prisma = (await import('../../lib/prisma')).default;
+    return { tiers: await prisma.ticketTier.findMany({ where: { eventId: id }, orderBy: { price: 'asc' } }) };
+  });
+
+  // POST /events/:id/tiers — must own the event
+  fastify.post('/:id/tiers', { preHandler: [authenticate, requireRole('organizer', 'admin')] }, async (request, reply) => {
+    const { id } = request.params as { id: string };
+    await assertEventOwner(id, request.user!.sub, request.user!.role);
+    const input = tierSchema.parse(request.body);
+    const tier = await eventService.createTicketTier(id, request.user!.sub, input);
+    return reply.status(201).send(tier);
+  });
+
+  // PUT /events/:id/tiers/:tierId — must own the event
+  fastify.put('/:id/tiers/:tierId', { preHandler: [authenticate, requireRole('organizer', 'admin')] }, async (request) => {
+    const { id, tierId } = request.params as { id: string; tierId: string };
+    await assertEventOwner(id, request.user!.sub, request.user!.role);
+    const input = tierSchema.partial().parse(request.body);
+    const prisma = (await import('../../lib/prisma')).default;
+    // Verify tier belongs to this event
+    const tier = await prisma.ticketTier.findFirst({ where: { id: tierId, eventId: id } });
+    if (!tier) throw Object.assign(new Error('Tier not found for this event'), { statusCode: 404 });
+    return prisma.ticketTier.update({ where: { id: tierId }, data: input });
+  });
+
+  // DELETE /events/:id/tiers/:tierId — must own the event
+  fastify.delete('/:id/tiers/:tierId', { preHandler: [authenticate, requireRole('organizer', 'admin')] }, async (request, reply) => {
+    const { id, tierId } = request.params as { id: string; tierId: string };
+    await assertEventOwner(id, request.user!.sub, request.user!.role);
+    const prisma = (await import('../../lib/prisma')).default;
+    // Verify tier belongs to this event and has no sold tickets
+    const tier = await prisma.ticketTier.findFirst({ where: { id: tierId, eventId: id } });
+    if (!tier) throw Object.assign(new Error('Tier not found for this event'), { statusCode: 404 });
+    const soldCount = Number(tier.totalSupply) - Number(tier.remainingSupply);
+    if (soldCount > 0) throw Object.assign(new Error('Cannot delete a tier that has sold tickets'), { statusCode: 400 });
+    await prisma.ticketTier.delete({ where: { id: tierId } });
+    return reply.status(204).send();
+  });
+
+  // ─── Reviews & Waitlist ────────────────────────────────────────────────────
+
+  fastify.get('/:id/reviews', async (request) => {
+    const { id } = request.params as { id: string };
+    const prisma = (await import('../../lib/prisma')).default;
+    return prisma.eventReview.findMany({
+      where: { eventId: id },
+      include: { user: { include: { profile: { select: { displayName: true, avatarUrl: true } } } } },
+      orderBy: { createdAt: 'desc' },
+      take: 50,
+    });
+  });
+
+  fastify.post('/:id/reviews', { preHandler: authenticate }, async (request, reply) => {
+    const { id } = request.params as { id: string };
+    const { rating, comment } = z.object({
+      rating: z.number().int().min(1).max(5),
+      comment: z.string().max(1000).optional(),
+    }).parse(request.body);
+
+    // Must have attended (have a used ticket for this event) to review
+    const prisma = (await import('../../lib/prisma')).default;
+    const attended = await prisma.ticket.findFirst({
+      where: { eventId: id, ownerId: request.user!.sub, status: 'used' },
+    });
+    if (!attended) {
+      throw Object.assign(new Error('You can only review events you have attended'), { statusCode: 403 });
+    }
+
+    const review = await prisma.eventReview.upsert({
+      where: { eventId_userId: { eventId: id, userId: request.user!.sub } },
+      create: { eventId: id, userId: request.user!.sub, rating, comment },
+      update: { rating, comment },
+    });
+    return reply.status(201).send(review);
+  });
+
+  fastify.post('/:id/waitlist', { preHandler: optionalAuthenticate }, async (request, reply) => {
+    const { id } = request.params as { id: string };
+    const { email, ticketTierId } = z.object({
+      email: z.string().email(),
+      ticketTierId: z.string().optional(),
+    }).parse(request.body);
+    const prisma = (await import('../../lib/prisma')).default;
+    await prisma.waitlistEntry.upsert({
+      where: { eventId_email: { eventId: id, email } },
+      create: { eventId: id, email, userId: request.user?.sub, ticketTierId },
+      update: {},
+    });
+    return reply.status(201).send({ message: 'Added to waitlist' });
+  });
+}

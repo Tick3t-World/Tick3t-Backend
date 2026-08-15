@@ -1,0 +1,95 @@
+import nodemailer from 'nodemailer';
+import { config } from '../config';
+
+const transporter = nodemailer.createTransport({
+  host: config.email.host,
+  port: config.email.port,
+  secure: config.email.port === 465,
+  auth: { user: config.email.user, pass: config.email.pass },
+});
+
+export async function sendEmail(opts: {
+  to: string;
+  subject: string;
+  html: string;
+  text?: string;
+}) {
+  await transporter.sendMail({
+    from: config.email.from,
+    to: opts.to,
+    subject: opts.subject,
+    html: opts.html,
+    text: opts.text,
+  });
+}
+
+// ─── Email Templates ──────────────────────────────────────────────────────────
+
+export function verifyEmailTemplate(name: string, link: string) {
+  return {
+    subject: 'Verify your Tick3t email',
+    html: `
+      <h2>Welcome to Tick3t, ${name}!</h2>
+      <p>Click the button below to verify your email address.</p>
+      <a href="${link}" style="background:#7c3aed;color:#fff;padding:12px 24px;border-radius:8px;text-decoration:none;display:inline-block;">
+        Verify Email
+      </a>
+      <p>This link expires in 24 hours.</p>
+    `,
+  };
+}
+
+export function resetPasswordTemplate(name: string, link: string) {
+  return {
+    subject: 'Reset your Tick3t password',
+    html: `
+      <h2>Hi ${name},</h2>
+      <p>We received a request to reset your password.</p>
+      <a href="${link}" style="background:#7c3aed;color:#fff;padding:12px 24px;border-radius:8px;text-decoration:none;display:inline-block;">
+        Reset Password
+      </a>
+      <p>This link expires in 1 hour. If you didn't request this, ignore this email.</p>
+    `,
+  };
+}
+
+export function ticketPurchasedTemplate(opts: {
+  name: string;
+  eventTitle: string;
+  ticketCount: number;
+  qrCodeDataUrl?: string;
+}) {
+  return {
+    subject: `Your tickets for ${opts.eventTitle} are confirmed!`,
+    html: `
+      <h2>You're going to ${opts.eventTitle}!</h2>
+      <p>Hi ${opts.name}, your purchase of ${opts.ticketCount} ticket(s) is confirmed.</p>
+      <p>Your QR code(s) are available in your Tick3t vault.</p>
+      ${opts.qrCodeDataUrl ? `<img src="${opts.qrCodeDataUrl}" alt="QR Code" width="200"/>` : ''}
+      <p>Open the Tick3t app and go to <strong>My Vault</strong> to view your tickets.</p>
+    `,
+  };
+}
+
+export function offerReceivedTemplate(sellerName: string, offerAmount: string, eventTitle: string) {
+  return {
+    subject: `New offer on your ${eventTitle} ticket`,
+    html: `
+      <h2>You received an offer!</h2>
+      <p>Hi ${sellerName}, someone offered <strong>${offerAmount} USD</strong> for your ${eventTitle} ticket.</p>
+      <p>Log in to Tick3t to accept or reject the offer.</p>
+    `,
+  };
+}
+
+export function vouchInviteTemplate(staffName: string, eventName: string, eventCode: string) {
+  return {
+    subject: `You've been added to the validation team for ${eventName}`,
+    html: `
+      <h2>You're on the team for ${eventName}!</h2>
+      <p>Hi ${staffName}, you've been added as a ticket validator.</p>
+      <p>Open the Vouch app and enter event code: <strong style="font-size:24px;letter-spacing:4px;">${eventCode}</strong></p>
+      <p>Download Vouch from the App Store or Play Store.</p>
+    `,
+  };
+}

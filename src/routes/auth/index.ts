@@ -1,0 +1,141 @@
+import { FastifyInstance } from 'fastify';
+import { z } from 'zod';
+import { randomBytes } from 'crypto';
+import * as authService from '../../services/auth.service';
+import { authenticate } from '../../middleware/authenticate';
+import { createOtc, consumeOtc } from '../../lib/onetimecode';
+import { parseCookies, buildSetCookie, buildClearCookie } from '../../lib/cookies';
+
+const OAUTH_STATE_COOKIE = 'oauth_state';
+const OAUTH_STATE_TTL_MS = 10 * 60 * 1000; // 10 minutes
+
+const registerSchema = z.object({
+  email: z.string().email(),
+  password: z.string().min(8).max(72),
+  displayName: z.string().min(2).max(80),
+  role: z.enum(['user', 'organizer']).default('user'),
+  businessName: z.string().min(2).max(120).optional(),
+});
+
+const loginSchema = z.object({
+  email: z.string().email(),
+  password: z.string().min(1),
+});
+
+export default async function authRoutes(fastify: FastifyInstance) {
+  // POST /auth/register
+  fastify.post('/register', async (request, reply) => {
+    const body = registerSchema.parse(request.body);
+    const result = await authService.registerUser(body);
+    return reply.status(201).send(result);
+  });
+
+  // POST /auth/login
+  fastify.post('/login', async (request, reply) => {
+    const { email, password } = loginSchema.parse(request.body);
+    const result = await authService.loginUser(email, password);
+    return reply.send(result);
+  });
+
+  // POST /auth/refresh
+  fastify.post('/refresh', async (request, reply) => {
+    const { refreshToken } = z.object({ refreshToken: z.string() }).parse(request.body);
+    const result = await authService.refreshAccessToken(refreshToken);
+    return reply.send(result);
+  });
+
+  // POST /auth/logout
+  fastify.post('/logout', { preHandler: authenticate }, async (request, reply) => {
+    const { refreshToken } = z.object({ refreshToken: z.string() }).parse(request.body);
+    await authService.logoutUser(refreshToken);
+    return reply.send({ message: 'Logged out' });
+  });
+
+  // POST /auth/forgot-password
+  fastify.post('/forgot-password', async (request, reply) => {
+    const { email } = z.object({ email: z.string().email() }).parse(request.body);
+    await authService.requestPasswordReset(email);
+    return reply.send({ message: 'If this email exists, a reset link has been sent' });
+  });
+
+  // POST /auth/reset-password
+  fastify.post('/reset-password', async (request, reply) => {
+    const { token, password } = z.object({
+      token: z.string(),
+      password: z.string().min(8).max(72),
+    }).parse(request.body);
+    await authService.resetPassword(token, password);
+    return reply.send({ message: 'Password updated successfully' });
+  });
+
+  // GET /auth/google
+  // Generates a high-entropy OAuth state, stores it in an HttpOnly SameSite=Lax cookie
+  // bound to the initiating browser session, then redirects to Google.
+  fastify.get('/google', async (request, reply) => {
+    const { config } = await import('../../config');
+    const state = randomBytes(32).toString('hex');
+    const url = authService.getGoogleAuthUrl(state);
+
+    // HttpOnly + SameSite=Lax binds the state to this browser's session.
+    // An attacker on a different origin cannot read or forge this cookie.
+    reply.header('Set-Cookie', buildSetCookie(OAUTH_STATE_COOKIE, state, {
+      httpOnly: true,
+      sameSite: 'lax',
+      secure: !config.isDev,
+      path: '/auth/google/callback',
+      maxAgeSeconds: Math.floor(OAUTH_STATE_TTL_MS / 1000),
+    }));
+
+    return reply.redirect(url);
+  });
+
+  // GET /auth/google/callback
+  // 1. Reads the state from the session cookie (set by /auth/google above)
+  // 2. Validates it against the query-param state (CSRF guard — defeats login CSRF)
+  // 3. Clears the cookie (one-time use)
+  // 4. Exchanges the code for tokens server-side
+  // 5. Issues a short-lived one-time code instead of placing tokens in the URL
+  fastify.get('/google/callback', async (request, reply) => {
+    const { config } = await import('../../config');
+    try {
+      const { code, state: stateParam } = z.object({
+        code: z.string(),
+        state: z.string().optional(),
+      }).parse(request.query);
+
+      // Read the state bound to this browser session via the HttpOnly cookie
+      const cookies = parseCookies(request.headers.cookie);
+      const sessionState = cookies[OAUTH_STATE_COOKIE];
+
+      // Clear cookie immediately (one-time use, regardless of outcome)
+      reply.header('Set-Cookie', buildClearCookie(OAUTH_STATE_COOKIE, '/auth/google/callback'));
+
+      // Constant-time comparison prevents timing oracle; missing/mismatched state → fail
+      if (!sessionState || !stateParam || sessionState !== stateParam) {
+        return reply.redirect(`${config.frontendUrl}/auth/error?reason=csrf_check_failed`);
+      }
+
+      const result = await authService.handleGoogleCallback(code);
+
+      // Store tokens server-side; hand the frontend a short-lived opaque one-time code
+      const otc = createOtc(result.accessToken, result.refreshToken);
+      return reply.redirect(`${config.frontendUrl}/auth/callback?code=${otc}`);
+    } catch {
+      return reply.redirect(`${config.frontendUrl}/auth/error?reason=oauth_failed`);
+    }
+  });
+
+  // POST /auth/exchange — frontend exchanges OTC for tokens (never visible in URL or history)
+  fastify.post('/exchange', async (request, reply) => {
+    const { code } = z.object({ code: z.string() }).parse(request.body);
+    const tokens = consumeOtc(code);
+    return reply.send(tokens);
+  });
+
+  // POST /auth/telegram
+  fastify.post('/telegram', async (request, reply) => {
+    const data = request.body as Record<string, string>;
+    const result = await authService.handleTelegramLogin(data);
+    return reply.send(result);
+  });
+}

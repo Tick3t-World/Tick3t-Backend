@@ -1,0 +1,2 @@
+- [Tick3t backend architecture](tick3t-backend.md) — Fastify+Prisma backend serving both Tick3t web and Vouch mobile; key design decisions and gotchas
+- [Payment idempotency pattern](payment-idempotency.md) — atomic updateMany(WHERE status=pending→processing) guard used for ticket issuance and resale fulfillment
