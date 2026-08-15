@@ -1,4 +1,4 @@
-modules = ["nodejs-24"]
+modules = ["nodejs-24", "postgresql-16"]
 [nix]
 channel = "stable-25_05"
 
@@ -21,13 +21,13 @@ args = "Start application"
 name = "Start application"
 author = "agent"
 
-[[workflows.workflow.tasks]]
-task = "shell.exec"
-args = "npm run dev"
-waitForPort = 3000
-
 [workflows.workflow.metadata]
 outputType = "console"
+
+[[workflows.workflow.tasks]]
+task = "shell.exec"
+args = "redis-server --daemonize yes --port 6379 2>/dev/null; npm run dev"
+waitForPort = 3000
 
 [userenv]
 
@@ -35,6 +35,7 @@ outputType = "console"
 HOST = "0.0.0.0"
 NODE_ENV = "development"
 PORT = "3000"
+REDIS_URL = "redis://localhost:6379"
 
 [[ports]]
 localPort = 3000
