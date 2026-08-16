@@ -4,6 +4,7 @@ import { generateQrSecret, signQrPayload, generateQrDataUrl } from '../lib/qrcod
 import { dispatchEmail, dispatchTonMint } from '../lib/queue';
 import { ticketPurchasedTemplate } from '../lib/email';
 import type { TicketCategory } from '@prisma/client';
+import { formatPurchasedTicket } from '../lib/formatters';
 
 // ─── Get user's ticket vault ──────────────────────────────────────────────────
 
@@ -33,16 +34,17 @@ export async function getUserVault(userId: string, filters: {
       take: Math.min(limit, 100),
       orderBy: { createdAt: 'desc' },
       include: {
-        event: { select: { title: true, startsAt: true, locationCity: true, coverImageUrl: true } },
-        ticketTier: { select: { name: true, tierType: true } },
+        event: { select: { id: true, title: true, startsAt: true, locationCity: true, coverImageUrl: true, venueName: true } },
+        ticketTier: { select: { name: true, tierType: true, price: true, perksJson: true } },
         listing: { select: { id: true, askingPrice: true, status: true } },
+        owner: { include: { profile: { select: { displayName: true, avatarUrl: true } } } },
       },
     }),
     prisma.ticket.count({ where }),
   ]);
 
   return {
-    tickets,
+    tickets: tickets.map(formatPurchasedTicket),
     pagination: { page, limit, total, totalPages: Math.ceil(total / limit) },
     stats: await getVaultStats(userId),
   };

@@ -2,6 +2,7 @@ import { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { authenticate, optionalAuthenticate } from '../../middleware/authenticate';
 import * as marketplaceService from '../../services/marketplace.service';
+import { formatMarketplaceListing } from '../../lib/formatters';
 
 export default async function marketplaceRoutes(fastify: FastifyInstance) {
   // GET /marketplace — public browse
@@ -23,6 +24,21 @@ export default async function marketplaceRoutes(fastify: FastifyInstance) {
   fastify.get('/:listingId', { preHandler: optionalAuthenticate }, async (request) => {
     const { listingId } = request.params as { listingId: string };
     return marketplaceService.getListing(listingId);
+  });
+
+  // POST /marketplace/listings — create a listing directly (Tick3t mobile: addMarketplaceListing)
+  // Accepts { ticketId, askingPrice, description?, expiresAt? }
+  // This is a convenience alias for POST /tickets/:id/list used by the mobile app.
+  fastify.post('/listings', { preHandler: authenticate }, async (request, reply) => {
+    const input = z.object({
+      ticketId: z.string(),
+      askingPrice: z.number().positive(),
+      description: z.string().max(500).optional(),
+      expiresAt: z.string().datetime().optional(),
+    }).parse(request.body);
+    const { createListing } = await import('../../services/marketplace.service');
+    const listing = await createListing(request.user!.sub, input);
+    return reply.status(201).send(listing);
   });
 
   // DELETE /marketplace/:listingId — cancel listing (seller only)

@@ -1,6 +1,12 @@
 # Tick3t Backend
 
-**Single-source-of-truth API** for the Tick3t event ticketing marketplace (React web app) and the Vouch ticket validator app (Capacitor iOS/Android).
+**Single-source-of-truth API** serving three client apps:
+- **Tick3t mobile** — React Native Expo ticketing marketplace (`chibhanzi/Tick3t-App`)
+- **digital-event-key-74** — React/Vite organizer + user web dashboard (`chibhanzi/digital-event-key-74`)
+- **Vouch mobile** — React Native Expo ticket validator / scanner app (`chibhanzi/Vouch-mobile`)
+
+All three clients are fully mocked today. Integration packages in `client-integrations/`
+contain ready-to-drop-in API service layers and replacement AuthContext files for each repo.
 
 ## Architecture Overview
 

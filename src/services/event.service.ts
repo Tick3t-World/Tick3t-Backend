@@ -1,6 +1,7 @@
 import { customAlphabet } from 'nanoid';
 import prisma from '../lib/prisma';
 import type { EventCategory, EventStatus, TicketTierType } from '@prisma/client';
+import { formatEvent, formatVouchEvent } from '../lib/formatters';
 
 const genEventCode = customAlphabet('ABCDEFGHJKLMNPQRSTUVWXYZ23456789', 6);
 
@@ -60,11 +61,7 @@ export async function listEvents(filters: {
   ]);
 
   return {
-    events: events.map((e) => ({
-      ...e,
-      minPrice: e.ticketTiers[0]?.price ?? null,
-      ticketsRemaining: e.ticketTiers[0]?.remainingSupply ?? 0,
-    })),
+    events: events.map(formatEvent),
     pagination: { page, limit, total, totalPages: Math.ceil(total / limit) },
   };
 }
@@ -99,7 +96,7 @@ export async function getEvent(id: string, userId?: string) {
     ? event.reviews.reduce((s, r) => s + r.rating, 0) / event.reviews.length
     : null;
 
-  return { ...event, avgRating };
+  return formatEvent({ ...event, avgRating });
 }
 
 // ─── Create event ─────────────────────────────────────────────────────────────
@@ -235,6 +232,89 @@ export async function createTicketTier(eventId: string, organizerId: string, inp
       saleEndsAt: input.saleEndsAt ? new Date(input.saleEndsAt) : null,
     },
   });
+}
+
+// ─── Event-scoped analytics ───────────────────────────────────────────────────
+
+export async function getEventAnalytics(eventId: string, organizerId: string) {
+  const event = await prisma.event.findUnique({
+    where: { id: eventId },
+    include: { _count: { select: { tickets: true } }, ticketTiers: true },
+  });
+  if (!event) throw Object.assign(new Error('Event not found'), { statusCode: 404 });
+
+  const [ticketsByTier, recentTickets, usedCount, revenue] = await Promise.all([
+    prisma.ticketTier.findMany({
+      where: { eventId },
+      include: { _count: { select: { tickets: true } } },
+      orderBy: { price: 'asc' },
+    }),
+    prisma.ticket.findMany({
+      where: { eventId },
+      include: {
+        owner: { include: { profile: { select: { displayName: true, avatarUrl: true } } } },
+        ticketTier: { select: { name: true } },
+      },
+      orderBy: { createdAt: 'desc' },
+      take: 20,
+    }),
+    prisma.ticket.count({ where: { eventId, status: 'used' } }),
+    prisma.payment.aggregate({
+      where: { eventId, status: 'completed' },
+      _sum: { amount: true },
+      _count: true,
+    }),
+  ]);
+
+  return {
+    event: { id: event.id, title: event.title, startsAt: event.startsAt, status: event.status },
+    summary: {
+      totalCapacity: Number(event.totalCapacity),
+      totalTicketsSold: event._count.tickets,
+      ticketsValidated: usedCount,
+      attendanceRate: event.totalCapacity > 0
+        ? ((usedCount / Number(event.totalCapacity)) * 100).toFixed(1)
+        : '0.0',
+      totalRevenue: Number(revenue._sum.amount ?? 0),
+      totalPayments: revenue._count,
+    },
+    ticketsByTier: ticketsByTier.map((t) => ({
+      tierId: t.id,
+      tierName: t.name,
+      price: Number(t.price),
+      totalSupply: t.totalSupply,
+      remainingSupply: t.remainingSupply,
+      sold: t._count.tickets,
+    })),
+    recentAttendees: recentTickets,
+  };
+}
+
+// ─── Vouch-formatted organizer events ─────────────────────────────────────────
+
+export async function getOrganizerEventsForVouch(organizerId: string) {
+  const events = await prisma.event.findMany({
+    where: {
+      organizerId,
+      status: { in: ['published', 'cancelled'] },
+    },
+    include: {
+      _count: { select: { tickets: true } },
+    },
+    orderBy: { startsAt: 'desc' },
+  });
+
+  // Fetch validated counts for each event
+  const validatedCounts = await Promise.all(
+    events.map((e) => prisma.ticket.count({ where: { eventId: e.id, status: 'used' } }))
+  );
+
+  return events.map((e, i) =>
+    formatVouchEvent(e, {
+      ticketsSold: e._count.tickets,
+      ticketsValidated: validatedCounts[i],
+    })
+  );
 }
 
 // ─── Organizer analytics ──────────────────────────────────────────────────────

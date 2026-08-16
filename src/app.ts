@@ -38,7 +38,21 @@ export async function buildApp() {
   // ─── Plugins ────────────────────────────────────────────────────────────────
 
   await app.register(cors, {
-    origin: [config.frontendUrl, config.vouchUrl, 'http://localhost:5173', 'http://localhost:5174', /\.tick3t\.co$/],
+    // In development allow all origins (Expo Go / Metro / Vite dev servers use dynamic ports).
+    // In production restrict to known client origins.
+    origin: config.isDev
+      ? true
+      : [
+          config.frontendUrl,
+          config.vouchUrl,
+          'http://localhost:5173',
+          'http://localhost:5174',
+          'http://localhost:8081', // Expo Metro
+          'exp://localhost:8081',
+          /\.tick3t\.co$/,
+          /\.replit\.dev$/,
+          /\.replit\.app$/,
+        ],
     credentials: true,
     methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
     allowedHeaders: ['Content-Type', 'Authorization', 'X-API-Key'],

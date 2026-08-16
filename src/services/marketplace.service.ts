@@ -4,6 +4,7 @@ import { dispatchEmail } from '../lib/queue';
 import { offerReceivedTemplate } from '../lib/email';
 import { initiatePaynowPayment } from '../lib/paynow';
 import { calculateFeeBreakdown } from './payout.service';
+import { formatMarketplaceListing } from '../lib/formatters';
 
 // ─── List marketplace listings ────────────────────────────────────────────────
 
@@ -66,7 +67,7 @@ export async function listMarketplace(filters: {
   ]);
 
   return {
-    listings,
+    listings: listings.map(formatMarketplaceListing),
     pagination: { page, limit, total, totalPages: Math.ceil(total / limit) },
   };
 }
@@ -96,7 +97,7 @@ export async function getListing(listingId: string) {
     throw Object.assign(new Error('Listing not found'), { statusCode: 404 });
   }
 
-  return listing;
+  return formatMarketplaceListing(listing);
 }
 
 // ─── Create listing ───────────────────────────────────────────────────────────

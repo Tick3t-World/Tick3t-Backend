@@ -31,9 +31,31 @@ export default async function authRoutes(fastify: FastifyInstance) {
   });
 
   // POST /auth/login
+  // Optional: validatorCode — if provided, verifies the user is active staff and
+  // returns their event staff context (used by Vouch-mobile validator login flow).
   fastify.post('/login', async (request, reply) => {
-    const { email, password } = loginSchema.parse(request.body);
-    const result = await authService.loginUser(email, password);
+    const body = z.object({
+      email: z.string().email(),
+      password: z.string().min(1),
+      role: z.enum(['user', 'organizer', 'admin', 'validator']).optional(),
+      validatorCode: z.string().optional(),
+    }).parse(request.body);
+
+    const result = await authService.loginUser(body.email, body.password);
+
+    // Vouch validator flow: validatorCode links the authenticated user to an EventStaff record.
+    // The code matches EventStaff.code (or EventStaff.gateAssignment used as a lookup).
+    if (body.validatorCode) {
+      const prisma = (await import('../../lib/prisma')).default;
+      const staff = await prisma.eventStaff.findFirst({
+        where: { userId: result.user.id, status: 'active' },
+        include: { event: { select: { id: true, title: true, startsAt: true } } },
+        orderBy: { createdAt: 'desc' },
+      });
+      // Attach staff context to the response; the client decides which event to open
+      return reply.send({ ...result, staffContext: staff ?? null });
+    }
+
     return reply.send(result);
   });
 

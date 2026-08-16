@@ -100,11 +100,11 @@ export default async function eventRoutes(fastify: FastifyInstance) {
     return eventService.getEventAttendees(id, request.user!.sub, page, limit);
   });
 
-  // GET /events/:id/analytics — must own the event
+  // GET /events/:id/analytics — must own the event (scoped to this event)
   fastify.get('/:id/analytics', { preHandler: [authenticate, requireRole('organizer', 'admin')] }, async (request) => {
     const { id } = request.params as { id: string };
     await assertEventOwner(id, request.user!.sub, request.user!.role);
-    return eventService.getOrganizerAnalytics(request.user!.sub);
+    return eventService.getEventAnalytics(id, request.user!.sub);
   });
 
   // ─── Ticket Tiers ──────────────────────────────────────────────────────────

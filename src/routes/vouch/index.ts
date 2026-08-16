@@ -54,6 +54,12 @@ async function assertEventOrganizer(eventId: string, userId: string, userRole: s
 export default async function vouchRoutes(fastify: FastifyInstance) {
   fastify.addHook('preHandler', authenticate);
 
+  // GET /vouch/events — organizer's events formatted for Vouch dashboard home screen
+  fastify.get('/events', { preHandler: [authenticate, requireRole('organizer', 'admin')] }, async (request) => {
+    const { getOrganizerEventsForVouch } = await import('../../services/event.service');
+    return getOrganizerEventsForVouch(request.user!.sub);
+  });
+
   // GET /vouch/events/by-code/:code — get event info by 6-char code (for join screen)
   fastify.get('/events/by-code/:code', async (request) => {
     const { code } = request.params as { code: string };
