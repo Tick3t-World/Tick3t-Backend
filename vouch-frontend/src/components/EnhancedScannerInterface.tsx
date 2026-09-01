@@ -1,23 +1,46 @@
 
 import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Scan, CheckCircle, XCircle, Camera, RefreshCw, Users, Shield, Nfc } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import { useEvent } from "@/contexts/EventContext";
 import { getCapabilities, readNFC, scanQR, type ScanPayload } from "@/lib/native/scanner";
+import { scanner, type ScanResponse } from "@/lib/api";
 
 interface EnhancedScannerInterfaceProps {
   isOnline: boolean;
 }
 
+interface OfflineScan {
+  payload: string;
+  eventId: string;
+  gateLocation: string;
+  timestamp: string;
+  source: ScanPayload["source"];
+}
+
+const OFFLINE_SCAN_KEY = "vouch_offline_scans";
+
+function readOfflineScans(): OfflineScan[] {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(OFFLINE_SCAN_KEY) ?? "[]");
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
 export const EnhancedScannerInterface = ({ isOnline }: EnhancedScannerInterfaceProps) => {
   const { toast } = useToast();
-  const { currentEvent, addTeamActivity, updateStaffActivity } = useEvent();
+  const { currentEvent, refreshEventData } = useEvent();
   const [isScanning, setIsScanning] = useState(false);
   const [lastScanResult, setLastScanResult] = useState<any>(null);
   const [scanHistory, setScanHistory] = useState<any[]>([]);
+  const [manualPayload, setManualPayload] = useState("");
+  const [queuedCount, setQueuedCount] = useState(() => readOfflineScans().length);
   const [caps, setCaps] = useState({ isNative: false, platform: "web", hasCamera: false, hasNFC: false });
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -25,53 +48,23 @@ export const EnhancedScannerInterface = ({ isOnline }: EnhancedScannerInterfaceP
     getCapabilities().then(setCaps).catch(() => undefined);
   }, []);
 
-  const buildResult = (payload: ScanPayload) => {
-    // Map a raw QR/NFC payload into the existing result shape so all
-    // downstream UI (toasts, history, team activity) keeps working.
-    // For the web preview we still randomize between valid/invalid/suspicious.
-    if (payload.source === "mock") {
-      const mockResults = [
-        {
-          id: "tick3t_001",
-          status: "valid",
-          owner: "0x742d35Cc6635C0532925a3b8D406B8649F1f8E45",
-          event: currentEvent?.name || "Web3 Conference 2024",
-          seat: "A-15",
-          blockchain: "Polygon",
-          verifiedBy: "John Smith",
-          gateLocation: "Gate A",
-          timestamp: new Date().toISOString(),
-        },
-        {
-          id: "tick3t_002",
-          status: "invalid",
-          reason: "Already used at Gate B",
-          previousScan: "2024-01-15 14:30:00",
-          scannedBy: "Sarah Connor",
-          flagged: true,
-        },
-        {
-          id: "tick3t_003",
-          status: "suspicious",
-          reason: "Ownership verification failed",
-          flagged: true,
-          requiresManualReview: true,
-        },
-      ];
-      return mockResults[Math.floor(Math.random() * mockResults.length)];
-    }
-
-    // Real scan: treat the raw value as the ticket ID. In production this is
-    // where you'd verify the payload against the backend / blockchain.
+  const buildResult = (response: ScanResponse, payload: ScanPayload) => {
+    const ticketEvent = typeof response.ticket?.event === "string"
+      ? response.ticket.event
+      : response.ticket?.event?.title;
+    const ticketOwner = typeof response.ticket?.owner === "string"
+      ? response.ticket.owner
+      : response.ticket?.owner?.profile?.displayName;
     return {
-      id: payload.raw,
-      status: "valid",
-      event: currentEvent?.name || "Event",
-      seat: "—",
-      blockchain: payload.source === "nfc" ? "NFC Tag" : "QR Code",
-      verifiedBy: "Current User",
-      gateLocation: "—",
-      timestamp: new Date().toISOString(),
+      id: response.ticket?.id ?? payload.raw,
+      status: response.result,
+      reason: response.reason,
+      event: ticketEvent ?? currentEvent?.name ?? "Event",
+      seat: response.ticket?.seatInfo ?? "—",
+      owner: ticketOwner ?? "—",
+      source: payload.source === "nfc" ? "NFC tag" : "QR code",
+      timestamp: response.timestamp,
+      requiresManualReview: response.result === "suspicious",
     };
   };
 
@@ -79,34 +72,123 @@ export const EnhancedScannerInterface = ({ isOnline }: EnhancedScannerInterfaceP
     setLastScanResult(result);
     setScanHistory(prev => [result, ...prev.slice(0, 9)]);
 
-    addTeamActivity({
-      staffId: "current_user",
-      staffName: "Current User",
-      action: "scan",
-      timestamp: new Date().toISOString(),
-      details: result,
-    });
-    updateStaffActivity("current_user");
-
-    if (result.status === "valid") {
+    if (result.status === "pending") {
       toast({
-        title: "✅ Valid Ticket",
+        title: "Scan saved offline",
+        description: "Do not admit yet. Vouch will validate this ticket when connectivity returns.",
+      });
+    } else if (result.status === "valid") {
+      toast({
+        title: "Valid ticket",
         description: result.seat && result.seat !== "—"
-          ? `Seat ${result.seat} - Verified on ${result.blockchain}`
-          : `Verified via ${result.blockchain}`,
+          ? `Seat ${result.seat} — entry approved`
+          : "Entry approved",
       });
     } else if (result.status === "suspicious") {
       toast({
-        title: "⚠️ Suspicious Ticket",
-        description: result.reason + " - Manual review required",
+        title: "Suspicious ticket",
+        description: `${result.reason ?? "Manual review required"} — do not admit automatically`,
         variant: "destructive",
       });
     } else {
       toast({
-        title: "❌ Invalid Ticket",
-        description: result.reason,
+        title: "Invalid ticket",
+        description: result.reason ?? "This ticket cannot be admitted",
         variant: "destructive",
       });
+    }
+  };
+
+  const queueOfflineScan = (payload: ScanPayload) => {
+    if (!currentEvent) return;
+    const queued: OfflineScan = {
+      payload: payload.raw.trim(),
+      eventId: currentEvent.id,
+      gateLocation: "Gate A",
+      timestamp: new Date().toISOString(),
+      source: payload.source,
+    };
+    const scans = [...readOfflineScans(), queued];
+    localStorage.setItem(OFFLINE_SCAN_KEY, JSON.stringify(scans));
+    setQueuedCount(scans.length);
+    announceResult({
+      id: payload.raw,
+      status: "pending",
+      reason: "Queued for server validation. Entry is not approved yet.",
+      event: currentEvent.name,
+      source: payload.source === "nfc" ? "NFC tag" : "QR code",
+      timestamp: queued.timestamp,
+    });
+  };
+
+  const syncQueuedScans = async () => {
+    if (!currentEvent || !isOnline) return;
+    const allQueued = readOfflineScans();
+    const eventScans = allQueued.filter((scan) => scan.eventId === currentEvent.id);
+    if (eventScans.length === 0) return;
+
+    try {
+      const response = await scanner.syncOffline(eventScans.map(({ source: _source, ...scan }) => scan));
+      const failedPayloads = new Set(
+        response.results.filter((result) => !result.synced).map((result) => `${result.payload}:${result.timestamp}`),
+      );
+      const remaining = allQueued.filter((scan) =>
+        scan.eventId !== currentEvent.id || failedPayloads.has(`${scan.payload}:${scan.timestamp}`)
+      );
+      localStorage.setItem(OFFLINE_SCAN_KEY, JSON.stringify(remaining));
+      setQueuedCount(remaining.length);
+
+      response.results.forEach((result) => {
+        if (!result.synced) return;
+        announceResult({
+          id: result.payload,
+          status: result.result,
+          reason: result.result === "valid"
+            ? "Offline scan validated — entry approved"
+            : "Offline scan was rejected by the server",
+          event: currentEvent.name,
+          source: "Offline queue",
+          timestamp: result.timestamp,
+          requiresManualReview: result.result === "suspicious",
+        });
+      });
+      await refreshEventData();
+      toast({
+        title: "Offline scans synced",
+        description: `${response.synced} queued scan${response.synced === 1 ? "" : "s"} checked by Vouch.`,
+      });
+    } catch {
+      // Keep every queued scan for the next online/reconnect attempt.
+    }
+  };
+
+  useEffect(() => {
+    if (isOnline && currentEvent) syncQueuedScans();
+    // Sync only when connectivity or the selected event changes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isOnline, currentEvent?.id]);
+
+  const validatePayload = async (payload: ScanPayload) => {
+    if (!currentEvent) throw new Error("Select an event before scanning");
+    if (!payload.raw.trim()) throw new Error("The scanned QR code was empty");
+    if (!isOnline) {
+      queueOfflineScan(payload);
+      return;
+    }
+    try {
+      const response = await scanner.validate({
+        payload: payload.raw.trim(),
+        eventId: currentEvent.id,
+        gateLocation: "Gate A",
+      });
+      announceResult(buildResult(response, payload));
+      await refreshEventData();
+    } catch (error) {
+      if (!navigator.onLine || error instanceof TypeError) {
+        queueOfflineScan(payload);
+        return;
+      }
+      throw error;
     }
   };
 
@@ -114,9 +196,7 @@ export const EnhancedScannerInterface = ({ isOnline }: EnhancedScannerInterfaceP
     setIsScanning(true);
     try {
       const payload = await scanQR();
-      // Brief delay on web for UX parity with the previous mocked spinner
-      if (payload.source === "mock") await new Promise(r => setTimeout(r, 800));
-      announceResult(buildResult(payload));
+      await validatePayload(payload);
     } catch (err: any) {
       toast({
         title: "Scan failed",
@@ -132,8 +212,7 @@ export const EnhancedScannerInterface = ({ isOnline }: EnhancedScannerInterfaceP
     setIsScanning(true);
     try {
       const payload = await readNFC();
-      if (payload.source === "mock") await new Promise(r => setTimeout(r, 800));
-      announceResult(buildResult(payload));
+      await validatePayload(payload);
     } catch (err: any) {
       toast({
         title: "NFC scan failed",
@@ -148,8 +227,27 @@ export const EnhancedScannerInterface = ({ isOnline }: EnhancedScannerInterfaceP
   const handleFileUpload = (event: React.ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
     if (file) {
-      toast({ title: "QR Code Detected", description: "Processing image..." });
-      handleScan();
+      toast({
+        title: "Image decoding is unavailable",
+        description: "Use the device camera or paste the signed QR payload below.",
+        variant: "destructive",
+      });
+    }
+  };
+
+  const handleManualValidation = async () => {
+    setIsScanning(true);
+    try {
+      await validatePayload({ raw: manualPayload, source: "qr" });
+      setManualPayload("");
+    } catch (err: any) {
+      toast({
+        title: "Validation failed",
+        description: err?.message ?? "Could not validate ticket",
+        variant: "destructive",
+      });
+    } finally {
+      setIsScanning(false);
     }
   };
 
@@ -166,7 +264,7 @@ export const EnhancedScannerInterface = ({ isOnline }: EnhancedScannerInterfaceP
                 <p className="text-sm text-gray-500">Scanning as validator</p>
               </div>
               <Badge variant="default">
-                {scanHistory.length} scans today
+                {scanHistory.length} scans · {queuedCount} queued
               </Badge>
             </div>
           </CardContent>
@@ -188,7 +286,7 @@ export const EnhancedScannerInterface = ({ isOnline }: EnhancedScannerInterfaceP
             {isScanning ? (
               <div className="text-center">
                 <RefreshCw className="w-8 h-8 animate-spin mx-auto mb-2 text-blue-600" />
-                <p className="text-gray-600">Verifying on blockchain...</p>
+                <p className="text-gray-600">Checking ticket with Vouch…</p>
                 <div className="mt-2 flex items-center justify-center space-x-2">
                   <div className="w-2 h-2 bg-blue-600 rounded-full animate-pulse"></div>
                   <div className="w-2 h-2 bg-blue-600 rounded-full animate-pulse" style={{animationDelay: '0.2s'}}></div>
@@ -199,10 +297,28 @@ export const EnhancedScannerInterface = ({ isOnline }: EnhancedScannerInterfaceP
               <div className="text-center">
                 <Camera className="w-12 h-12 mx-auto mb-2 text-gray-400" />
                 <p className="text-gray-600">Point camera at QR code or NFC tag</p>
-                <p className="text-xs text-gray-500 mt-1">Blockchain verification enabled</p>
+                <p className="text-xs text-gray-500 mt-1">Live backend validation enabled</p>
               </div>
             )}
           </div>
+
+          {!caps.isNative && (
+            <div className="flex gap-2">
+              <Input
+                value={manualPayload}
+                onChange={(event) => setManualPayload(event.target.value)}
+                placeholder="Paste a signed ticket QR payload"
+                aria-label="Ticket QR payload"
+              />
+              <Button
+                type="button"
+                onClick={handleManualValidation}
+                disabled={isScanning || !manualPayload.trim()}
+              >
+                Validate
+              </Button>
+            </div>
+          )}
 
           {/* Enhanced Scan Buttons */}
           <div className="grid grid-cols-3 gap-3">
@@ -239,7 +355,7 @@ export const EnhancedScannerInterface = ({ isOnline }: EnhancedScannerInterfaceP
 
           {!caps.isNative && (
             <p className="text-xs text-muted-foreground">
-              Running in web preview — scans are simulated. Install the Android build for real camera + NFC scanning.
+              Running in web preview — paste a real ticket payload above. Install the Android build for camera and NFC scanning.
             </p>
           )}
 
@@ -255,18 +371,18 @@ export const EnhancedScannerInterface = ({ isOnline }: EnhancedScannerInterfaceP
           <div className="grid grid-cols-2 gap-4 text-sm">
             <div className="flex items-center space-x-2">
               <Shield className="w-4 h-4 text-green-600" />
-              <span>Blockchain Verified</span>
+              <span>Signature Verified</span>
             </div>
             <div className="flex items-center space-x-2">
               <Users className="w-4 h-4 text-blue-600" />
-              <span>Team Synced</span>
+               <span>{queuedCount ? `${queuedCount} awaiting sync` : "Team Synced"}</span>
             </div>
           </div>
 
           {!isOnline && (
             <div className="bg-yellow-50 border border-yellow-200 rounded-lg p-3">
               <p className="text-sm text-yellow-800">
-                📱 Offline mode: Scans stored locally, will sync when online
+                Offline scans are stored on this device and synced automatically. Entry is not approved until Vouch validates them.
               </p>
             </div>
           )}
@@ -281,8 +397,8 @@ export const EnhancedScannerInterface = ({ isOnline }: EnhancedScannerInterfaceP
               <span>Scan Result</span>
               <Badge 
                 variant={
-                  lastScanResult.status === "valid" ? "default" : 
-                  lastScanResult.status === "suspicious" ? "secondary" : "destructive"
+                  lastScanResult.status === "valid" ? "default" :
+                  lastScanResult.status === "suspicious" || lastScanResult.status === "pending" ? "secondary" : "destructive"
                 }
               >
                 {lastScanResult.status}
@@ -290,11 +406,19 @@ export const EnhancedScannerInterface = ({ isOnline }: EnhancedScannerInterfaceP
             </CardTitle>
           </CardHeader>
           <CardContent>
-            {lastScanResult.status === "valid" ? (
+            {lastScanResult.status === "pending" ? (
+              <div className="space-y-2 text-amber-700">
+                <div className="flex items-center space-x-2">
+                  <RefreshCw className="w-5 h-5" />
+                  <span className="font-semibold">Pending server validation — do not admit yet</span>
+                </div>
+                <p>{lastScanResult.reason}</p>
+              </div>
+            ) : lastScanResult.status === "valid" ? (
               <div className="space-y-3">
                 <div className="flex items-center space-x-2 text-green-600">
                   <CheckCircle className="w-5 h-5" />
-                  <span className="font-semibold">Valid Ticket - Entry Approved</span>
+                  <span className="font-semibold">Valid Ticket — Entry Approved</span>
                 </div>
                 <div className="grid grid-cols-2 gap-4 text-sm">
                   <div>
@@ -306,12 +430,12 @@ export const EnhancedScannerInterface = ({ isOnline }: EnhancedScannerInterfaceP
                     <p className="font-medium">{lastScanResult.seat}</p>
                   </div>
                   <div>
-                    <p className="text-gray-500">Blockchain</p>
-                    <p className="font-medium">{lastScanResult.blockchain}</p>
+                    <p className="text-gray-500">Source</p>
+                    <p className="font-medium">{lastScanResult.source}</p>
                   </div>
                   <div>
-                    <p className="text-gray-500">Verified By</p>
-                    <p className="font-medium">{lastScanResult.verifiedBy}</p>
+                    <p className="text-gray-500">Ticket holder</p>
+                    <p className="font-medium">{lastScanResult.owner}</p>
                   </div>
                 </div>
               </div>
@@ -346,8 +470,8 @@ export const EnhancedScannerInterface = ({ isOnline }: EnhancedScannerInterfaceP
                   <div className="flex items-center space-x-2">
                     <Badge 
                       variant={
-                        scan.status === "valid" ? "default" : 
-                        scan.status === "suspicious" ? "secondary" : "destructive"
+                        scan.status === "valid" ? "default" :
+                        scan.status === "suspicious" || scan.status === "pending" ? "secondary" : "destructive"
                       }
                       className="text-xs"
                     >

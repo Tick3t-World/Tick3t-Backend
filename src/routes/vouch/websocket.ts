@@ -14,7 +14,9 @@ import type { JwtPayload } from '../../middleware/authenticate';
 interface WsClient {
   eventId: string;
   userId: string;
+  expiresAt: number;
   send: (data: string) => void;
+  close: (code?: number, reason?: string) => void;
 }
 
 // In-memory client registry per event
@@ -25,12 +27,30 @@ export function broadcastToEvent(eventId: string, message: Record<string, unknow
   if (!clients) return;
   const data = JSON.stringify(message);
   for (const client of clients) {
+    if (client.expiresAt <= Date.now()) {
+      client.close(1008, 'Access token expired');
+      clients.delete(client);
+      continue;
+    }
     try {
       client.send(data);
     } catch {
-      // client disconnected
+      clients.delete(client);
     }
   }
+  if (clients.size === 0) eventClients.delete(eventId);
+}
+
+export function disconnectUserFromEvent(eventId: string, userId: string) {
+  const clients = eventClients.get(eventId);
+  if (!clients) return;
+  for (const client of clients) {
+    if (client.userId === userId) {
+      client.close(1008, 'Event access removed');
+      clients.delete(client);
+    }
+  }
+  if (clients.size === 0) eventClients.delete(eventId);
 }
 
 export default async function vouchWsRoutes(fastify: FastifyInstance) {
@@ -77,7 +97,9 @@ export default async function vouchWsRoutes(fastify: FastifyInstance) {
     const client: WsClient = {
       eventId,
       userId: user.sub,
+      expiresAt: ((user as JwtPayload & { exp?: number }).exp ?? 0) * 1000,
       send: (data) => connection.socket.send(data),
+      close: (code, reason) => connection.socket.close(code, reason),
     };
 
     if (!eventClients.has(eventId)) eventClients.set(eventId, new Set());
@@ -100,6 +122,11 @@ export default async function vouchWsRoutes(fastify: FastifyInstance) {
     // Ping every 30s to keep alive
     const pingInterval = setInterval(() => {
       try {
+        if (client.expiresAt <= Date.now()) {
+          connection.socket.close(1008, 'Access token expired');
+          clearInterval(pingInterval);
+          return;
+        }
         connection.socket.send(JSON.stringify({ type: 'ping' }));
       } catch {
         clearInterval(pingInterval);

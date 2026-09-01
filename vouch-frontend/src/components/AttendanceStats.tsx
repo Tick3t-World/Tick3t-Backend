@@ -3,24 +3,11 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Progress } from "@/components/ui/progress";
 import { Users, CheckCircle, XCircle, AlertTriangle, TrendingUp } from "lucide-react";
+import { useEvent } from "@/contexts/EventContext";
 
 export const AttendanceStats = () => {
-  const stats = {
-    totalScans: 1247,
-    validTickets: 1156,
-    invalidTickets: 78,
-    suspiciousTickets: 13,
-    capacity: 1500,
-    attendanceRate: 77
-  };
-
-  const recentScans = [
-    { id: "001", time: "14:35", status: "valid", seat: "A-15" },
-    { id: "002", time: "14:34", status: "invalid", reason: "Already used" },
-    { id: "003", time: "14:33", status: "valid", seat: "B-23" },
-    { id: "004", time: "14:32", status: "suspicious", reason: "Ownership failed" },
-    { id: "005", time: "14:31", status: "valid", seat: "C-08" },
-  ];
+  const { stats } = useEvent();
+  const recentScans = stats.recentScans ?? [];
 
   return (
     <div className="space-y-6">
@@ -103,23 +90,30 @@ export const AttendanceStats = () => {
         <CardContent>
           <div className="space-y-3">
             {recentScans.map((scan) => (
-              <div key={scan.id} className="flex items-center justify-between p-3 bg-gray-50 rounded-lg">
+              <div key={scan.id} className="flex items-center justify-between p-3 bg-gray-50 dark:bg-gray-800 rounded-lg">
                 <div className="flex items-center space-x-3">
-                  <span className="text-sm font-mono text-gray-500">{scan.time}</span>
+                  <span className="text-sm font-mono text-gray-500">
+                    {new Date(scan.createdAt).toLocaleTimeString()}
+                  </span>
                   <Badge 
                     variant={
-                      scan.status === "valid" ? "default" : 
-                      scan.status === "suspicious" ? "secondary" : "destructive"
+                        scan.result === "valid" ? "default" :
+                        scan.result === "suspicious" ? "secondary" : "destructive"
                     }
                   >
-                    {scan.status}
+                    {scan.result}
                   </Badge>
                 </div>
                 <div className="text-sm text-gray-600">
-                  {scan.status === "valid" ? `Seat ${scan.seat}` : scan.reason}
+                  {scan.result === "valid"
+                    ? (scan.ticket?.seatInfo ? `Seat ${scan.ticket.seatInfo}` : "Entry approved")
+                    : scan.reason}
                 </div>
               </div>
             ))}
+            {recentScans.length === 0 && (
+              <p className="text-center text-sm text-muted-foreground py-6">No tickets have been scanned yet.</p>
+            )}
           </div>
         </CardContent>
       </Card>

@@ -1,5 +1,5 @@
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -15,25 +15,46 @@ import { useEvent } from "@/contexts/EventContext";
 
 const Dashboard = () => {
   const navigate = useNavigate();
-  const { currentEvent, userType, userRole } = useEvent();
+  const {
+    currentEvent,
+    events,
+    user,
+    userType,
+    userRole,
+    isLoading,
+    selectEvent,
+    logout,
+  } = useEvent();
   const [isOnline, setIsOnline] = useState(true);
-  const [activeTab, setActiveTab] = useState("scan");
-  const [settings, setSettings] = useState({
-    autoSync: true,
-    soundNotifications: true,
-    offlineMode: true
-  });
+  const [activeTab, setActiveTab] = useState(() => new URLSearchParams(window.location.search).get("tab") ?? "scan");
 
-  const handleLogout = () => {
+  useEffect(() => {
+    if (!isLoading && !user) navigate("/login");
+  }, [isLoading, user, navigate]);
+
+  useEffect(() => {
+    const updateConnection = () => setIsOnline(navigator.onLine);
+    updateConnection();
+    window.addEventListener("online", updateConnection);
+    window.addEventListener("offline", updateConnection);
+    return () => {
+      window.removeEventListener("online", updateConnection);
+      window.removeEventListener("offline", updateConnection);
+    };
+  }, []);
+
+  const handleLogout = async () => {
+    await logout();
     navigate("/login");
   };
 
-  const toggleSetting = (setting: keyof typeof settings) => {
-    setSettings(prev => ({
-      ...prev,
-      [setting]: !prev[setting]
-    }));
-  };
+  if (isLoading || !user) {
+    return (
+      <div className="min-h-screen flex items-center justify-center text-muted-foreground">
+        Loading your Vouch workspace…
+      </div>
+    );
+  }
 
   const isOrganizer = userType === 'organizer';
   const canManageStaff = isOrganizer || userRole === 'admin';
@@ -59,11 +80,22 @@ const Dashboard = () => {
               </div>
               {currentEvent && (
                 <div className="border-l border-gray-200 dark:border-gray-700 pl-4">
-                  <p className="text-sm font-medium text-gray-900 dark:text-gray-100">
-                    {currentEvent.name}
-                  </p>
+                  {isOrganizer && events.length > 1 ? (
+                    <select
+                      value={currentEvent.id}
+                      onChange={(event) => selectEvent(event.target.value)}
+                      className="max-w-[220px] bg-transparent text-sm font-medium text-gray-900 dark:text-gray-100 outline-none"
+                      aria-label="Select event"
+                    >
+                      {events.map((event) => (
+                        <option key={event.id} value={event.id}>{event.name}</option>
+                      ))}
+                    </select>
+                  ) : (
+                    <p className="text-sm font-medium text-gray-900 dark:text-gray-100">{currentEvent.name}</p>
+                  )}
                   <p className="text-xs text-gray-500 dark:text-gray-400">
-                    Active Event
+                    {isOrganizer ? `${events.length} event${events.length === 1 ? "" : "s"} connected` : "Assigned event"}
                   </p>
                 </div>
               )}
@@ -95,7 +127,7 @@ const Dashboard = () => {
       {/* Main Content */}
       <div className="max-w-4xl mx-auto px-4 py-6">
         <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full">
-          <TabsList className="grid w-full grid-cols-5 mb-6">
+          <TabsList className={`grid w-full ${canManageStaff ? "grid-cols-5" : "grid-cols-4"} mb-6`}>
             <TabsTrigger value="scan" className="flex items-center space-x-2">
               <Scan className="w-4 h-4" />
               <span className="hidden sm:inline">Scan</span>
@@ -120,19 +152,54 @@ const Dashboard = () => {
             </TabsTrigger>
           </TabsList>
 
-          <TabsContent value="scan" className="space-y-4">
+          {isOrganizer && events.length === 0 && (
+            <Card className="mb-6">
+              <CardContent className="py-10 text-center">
+                <p className="font-medium">No events are available yet.</p>
+                <p className="text-sm text-muted-foreground mt-1">
+                  Create an event in the organizer dashboard before assigning validators.
+                </p>
+              </CardContent>
+            </Card>
+          )}
+
+          {isOrganizer && events.length > 0 && (
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 mb-6">
+              {events.map((event) => (
+                <button
+                  key={event.id}
+                  type="button"
+                  onClick={() => selectEvent(event.id)}
+                  className={`text-left rounded-lg border p-4 transition-colors ${
+                    currentEvent?.id === event.id
+                      ? "border-blue-500 bg-blue-50 dark:bg-blue-950/30"
+                      : "bg-card hover:border-blue-300"
+                  }`}
+                >
+                  <p className="font-semibold truncate">{event.name}</p>
+                  <p className="text-sm text-muted-foreground mt-1">{event.date} · {event.location}</p>
+                  <div className="flex justify-between text-xs mt-3">
+                    <span>{event.status}</span>
+                    <span>{event.ticketsValidated ?? 0} / {event.ticketsSold ?? 0} checked in</span>
+                  </div>
+                </button>
+              ))}
+            </div>
+          )}
+
+          {currentEvent && <TabsContent value="scan" className="space-y-4">
             <EnhancedScannerInterface isOnline={isOnline} />
-          </TabsContent>
+          </TabsContent>}
 
-          <TabsContent value="team" className="space-y-4">
+          {currentEvent && <TabsContent value="team" className="space-y-4">
             <TeamDashboard />
-          </TabsContent>
+          </TabsContent>}
 
-          <TabsContent value="stats" className="space-y-4">
+          {currentEvent && <TabsContent value="stats" className="space-y-4">
             <AttendanceStats />
-          </TabsContent>
+          </TabsContent>}
 
-          {canManageStaff && (
+          {canManageStaff && currentEvent && (
             <TabsContent value="admin" className="space-y-4">
               <AdminDashboard />
             </TabsContent>
@@ -151,33 +218,11 @@ const Dashboard = () => {
               <CardContent className="space-y-4">
                 <div className="flex items-center justify-between">
                   <span>Auto-sync when online</span>
-                  <Button 
-                    variant={settings.autoSync ? "default" : "outline"}
-                    size="sm"
-                    onClick={() => toggleSetting('autoSync')}
-                  >
-                    {settings.autoSync ? "Enabled" : "Disabled"}
-                  </Button>
+                  <Badge>Enabled</Badge>
                 </div>
                 <div className="flex items-center justify-between">
-                  <span>Sound notifications</span>
-                  <Button 
-                    variant={settings.soundNotifications ? "default" : "outline"}
-                    size="sm"
-                    onClick={() => toggleSetting('soundNotifications')}
-                  >
-                    {settings.soundNotifications ? "Enabled" : "Disabled"}
-                  </Button>
-                </div>
-                <div className="flex items-center justify-between">
-                  <span>Offline mode</span>
-                  <Button 
-                    variant={settings.offlineMode ? "default" : "outline"}
-                    size="sm"
-                    onClick={() => toggleSetting('offlineMode')}
-                  >
-                    {settings.offlineMode ? "Available" : "Unavailable"}
-                  </Button>
+                  <span>Offline scan queue</span>
+                  <Badge>Available</Badge>
                 </div>
                 <div className="flex items-center justify-between">
                   <span>Theme</span>

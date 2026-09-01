@@ -48,9 +48,13 @@ export default async function authRoutes(fastify: FastifyInstance) {
     if (body.validatorCode) {
       const prisma = (await import('../../lib/prisma')).default;
       const staff = await prisma.eventStaff.findFirst({
-        where: { userId: result.user.id, status: 'active' },
+        where: {
+          userId: result.user.id,
+          status: 'active',
+          event: { eventCode: body.validatorCode.toUpperCase() },
+        },
         include: { event: { select: { id: true, title: true, startsAt: true } } },
-        orderBy: { createdAt: 'desc' },
+        orderBy: { joinedAt: 'desc' },
       });
       // Attach staff context to the response; the client decides which event to open
       return reply.send({ ...result, staffContext: staff ?? null });

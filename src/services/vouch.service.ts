@@ -3,6 +3,7 @@ import { verifyQrPayload } from '../lib/qrcode';
 import { dispatchEmail } from '../lib/queue';
 import { vouchInviteTemplate } from '../lib/email';
 import type { StaffRole, ScanResult } from '@prisma/client';
+import { broadcastToEvent } from '../routes/vouch/websocket';
 
 // ─── Get event by 6-char code ─────────────────────────────────────────────────
 
@@ -35,28 +36,14 @@ export async function joinEventAsValidator(eventCode: string, userId: string) {
     where: { eventId_userId: { eventId: event.id, userId } },
   });
 
-  if (existing) {
-    if (existing.status === 'inactive') {
-      return prisma.eventStaff.update({ where: { id: existing.id }, data: { status: 'active' } });
-    }
+  if (existing?.status === 'active') {
     return existing;
   }
 
-  const staff = await prisma.eventStaff.create({
-    data: {
-      eventId: event.id,
-      userId,
-      role: 'validator',
-      status: 'active',
-      joinedViaCode: true,
-    },
-  });
-
-  await prisma.teamActivity.create({
-    data: { eventId: event.id, staffId: userId, action: 'join', detailsJson: { via: 'code' } as any },
-  });
-
-  return staff;
+  throw Object.assign(
+    new Error('You are not an active validator for this event. Ask the organizer to add you to the team.'),
+    { statusCode: 403 }
+  );
 }
 
 // ─── Validate a ticket (core scan logic) ─────────────────────────────────────
@@ -71,10 +58,15 @@ export async function validateTicket(opts: {
   const { payload, eventId, scannerId, gateLocation, deviceInfo } = opts;
 
   // 1. Verify staff is assigned to this event
-  const staffRecord = await prisma.eventStaff.findUnique({
-    where: { eventId_userId: { eventId, userId: scannerId } },
-  });
-  if (!staffRecord || staffRecord.status !== 'active') {
+  const [staffRecord, scanEvent] = await Promise.all([
+    prisma.eventStaff.findUnique({
+      where: { eventId_userId: { eventId, userId: scannerId } },
+    }),
+    prisma.event.findUnique({ where: { id: eventId }, select: { organizerId: true } }),
+  ]);
+  const isActiveStaff = staffRecord?.status === 'active';
+  const isEventOrganizer = scanEvent?.organizerId === scannerId;
+  if (!isActiveStaff && !isEventOrganizer) {
     throw Object.assign(new Error('Not authorized to scan for this event'), { statusCode: 403 });
   }
 
@@ -137,6 +129,10 @@ export async function validateTicket(opts: {
     await logScan({ ticketId: ticket.id, eventId, scannerId, gateLocation, result: 'suspicious', reason: 'Too early', rawPayload: payload, deviceInfo });
     return buildScanResponse('suspicious', ticket, 'Event has not started yet');
   }
+  if (now > twoHoursAfter) {
+    await logScan({ ticketId: ticket.id, eventId, scannerId, gateLocation, result: 'invalid', reason: 'Event entry window closed', rawPayload: payload, deviceInfo });
+    return buildScanResponse('invalid', ticket, 'Event entry window has closed');
+  }
 
   // 7. Atomically claim the ticket: valid → used.
   // updateMany WHERE status='valid' ensures concurrent scans of the same ticket
@@ -156,10 +152,12 @@ export async function validateTicket(opts: {
   }
 
   // Only increment scanner stats for the winning claim
-  await prisma.eventStaff.update({
-    where: { eventId_userId: { eventId, userId: scannerId } },
-    data: { lastActivityAt: usedNow, scanCount: { increment: 1 } },
-  });
+  if (isActiveStaff) {
+    await prisma.eventStaff.update({
+      where: { eventId_userId: { eventId, userId: scannerId } },
+      data: { lastActivityAt: usedNow, scanCount: { increment: 1 } },
+    });
+  }
 
   await logScan({ ticketId: ticket.id, eventId, scannerId, gateLocation, result: 'valid', rawPayload: payload, deviceInfo });
 
@@ -231,19 +229,13 @@ export async function addStaffMember(eventId: string, organizerId: string, input
   if (!event) throw Object.assign(new Error('Event not found'), { statusCode: 404 });
   if (event.organizerId !== organizerId) throw Object.assign(new Error('Forbidden'), { statusCode: 403 });
 
-  let user = await prisma.user.findUnique({ where: { email: input.email }, include: { profile: true } });
+  const user = await prisma.user.findUnique({ where: { email: input.email }, include: { profile: true } });
 
   if (!user) {
-    // Create a placeholder user — they'll claim their account via email
-    const { randomBytes } = await import('crypto');
-    user = await prisma.user.create({
-      data: {
-        email: input.email,
-        profile: { create: { displayName: input.email.split('@')[0] } },
-        role: { create: { role: 'user' } },
-      },
-      include: { profile: true },
-    });
+    throw Object.assign(
+      new Error('No Tick3t account exists for this email. Ask the validator to create an account first.'),
+      { statusCode: 404 }
+    );
   }
 
   const staff = await prisma.eventStaff.upsert({
@@ -426,6 +418,16 @@ async function logScan(opts: {
       deviceInfo: (opts.deviceInfo ?? {}) as any,
       syncedAt: new Date(),
     },
+  });
+
+  const [valid, invalid, suspicious] = await Promise.all([
+    prisma.scanLog.count({ where: { eventId: opts.eventId, result: 'valid' } }),
+    prisma.scanLog.count({ where: { eventId: opts.eventId, result: 'invalid' } }),
+    prisma.scanLog.count({ where: { eventId: opts.eventId, result: 'suspicious' } }),
+  ]);
+  broadcastToEvent(opts.eventId, {
+    type: 'stats_update',
+    data: { valid, invalid, suspicious, total: valid + invalid + suspicious },
   });
 }
 

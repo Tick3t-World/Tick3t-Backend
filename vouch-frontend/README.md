@@ -118,6 +118,7 @@ npx cap open ios
 
 ### Production build
 
-`capacitor.config.ts` contains a `server.url` block that enables hot-reload from
-the Lovable preview during development. **Remove that `server` block before
-producing a Play Store / App Store build**, then run `npm run build && npx cap sync`.
+`capacitor.config.ts` loads the bundled assets from `dist` by default. Run
+`npm run build && npx cap sync` before producing a Play Store / App Store build.
+If you need device hot reload during development, pass a temporary local server
+URL through Capacitor tooling rather than committing it to the production config.

@@ -10,6 +10,8 @@ export interface Event {
   organizerId: string;
   organizerName: string;
   status: 'upcoming' | 'active' | 'completed';
+  ticketsSold?: number;
+  ticketsValidated?: number;
   createdAt: string;
   settings: {
     allowOfflineMode: boolean;

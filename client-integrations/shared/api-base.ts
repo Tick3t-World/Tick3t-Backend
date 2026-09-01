@@ -68,7 +68,7 @@ class ApiError extends Error {
 
 let _refreshPromise: Promise<string> | null = null;
 
-async function refreshAccessToken(): Promise<string> {
+export async function refreshAccessToken(): Promise<string> {
   if (_refreshPromise) return _refreshPromise;
   _refreshPromise = (async () => {
     const refreshToken = await tokenStore.getRefreshToken();

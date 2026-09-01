@@ -1,6 +1,6 @@
-import { Capacitor } from '@capacitor/core';
+import { Capacitor, registerPlugin } from '@capacitor/core';
 
-export type ScanSource = 'qr' | 'nfc' | 'mock';
+export type ScanSource = 'qr' | 'nfc';
 
 export interface ScanPayload {
   raw: string;
@@ -35,12 +35,11 @@ export const getCapabilities = async (): Promise<NativeCapabilities> => {
 };
 
 /**
- * Launch the native ML Kit barcode scanner. Falls back to a mocked payload
- * on the web so the Lovable preview still works.
+ * Launch the native ML Kit barcode scanner.
  */
 export const scanQR = async (): Promise<ScanPayload> => {
   if (!Capacitor.isNativePlatform()) {
-    return { raw: `tick3t_${Math.floor(Math.random() * 1000)}`, source: 'mock' };
+    throw new Error('Camera scanning is available in the Android or iOS app. Paste a QR payload in the web preview.');
   }
 
   const { BarcodeScanner } = await import('@capacitor-mlkit/barcode-scanning');
@@ -68,18 +67,27 @@ export const scanQR = async (): Promise<ScanPayload> => {
 };
 
 /**
- * Read an NFC tag (Android only). Falls back to a mock on the web.
+ * Read an NFC tag (Android only).
  */
 export const readNFC = async (): Promise<ScanPayload> => {
   if (!Capacitor.isNativePlatform()) {
-    return { raw: `nfc_tick3t_${Math.floor(Math.random() * 1000)}`, source: 'mock' };
+    throw new Error('NFC scanning is available in the Android app.');
   }
   if (Capacitor.getPlatform() !== 'android') {
     throw new Error('NFC reading is only supported on Android');
   }
 
-  const mod: any = await import('capacitor-nfc');
-  const Nfc = mod.Nfc ?? mod.default ?? mod;
+  const Nfc = registerPlugin<{
+    startScan: () => Promise<void>;
+    stopScan?: () => Promise<void>;
+    addListener: (
+      eventName: string,
+      listener: (event: {
+        nfcTag?: { id?: string; message?: { records?: Array<{ payload?: string; value?: string }> } };
+        message?: { records?: Array<{ payload?: string; value?: string }> };
+      }) => void,
+    ) => Promise<{ remove: () => Promise<void> }>;
+  }>('Nfc');
 
   return new Promise<ScanPayload>((resolve, reject) => {
     let settled = false;
@@ -96,7 +104,7 @@ export const readNFC = async (): Promise<ScanPayload> => {
     };
 
     try {
-      Nfc.addListener?.('nfcTagScanned', (event: any) => {
+      Nfc.addListener('nfcTagScanned', (event) => {
         const records = event?.nfcTag?.message?.records ?? event?.message?.records ?? [];
         const first = records[0];
         const raw =
@@ -106,7 +114,7 @@ export const readNFC = async (): Promise<ScanPayload> => {
           JSON.stringify(event ?? {});
         finish({ raw: String(raw), source: 'nfc' });
       });
-      Nfc.startScan?.().catch?.((e: Error) => finish(null, e));
+      Nfc.startScan().catch((e: Error) => finish(null, e));
     } catch (e) {
       finish(null, e as Error);
     }

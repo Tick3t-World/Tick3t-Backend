@@ -66,8 +66,8 @@ export default async function vouchRoutes(fastify: FastifyInstance) {
     return vouchService.getEventByCode(code);
   });
 
-  // POST /vouch/events/join — join event as validator via event code
-  // Only allowed if the event is published (not cancelled/draft)
+  // POST /vouch/events/join — confirm an organizer-assigned validator membership
+  // using the event code. Event codes never grant staff access by themselves.
   fastify.post('/events/join', async (request, reply) => {
     const { eventCode } = z.object({ eventCode: z.string().length(6) }).parse(request.body);
     const staff = await vouchService.joinEventAsValidator(eventCode, request.user!.sub);
@@ -141,6 +141,8 @@ export default async function vouchRoutes(fastify: FastifyInstance) {
     const staff = await prisma.eventStaff.findFirst({ where: { id: staffId, eventId } });
     if (!staff) throw Object.assign(new Error('Staff record not found for this event'), { statusCode: 404 });
     await prisma.eventStaff.update({ where: { id: staffId }, data: { status: 'inactive' } });
+    const { disconnectUserFromEvent } = await import('./websocket');
+    disconnectUserFromEvent(eventId, staff.userId);
     return reply.status(204).send();
   });
 
