@@ -6,4 +6,3 @@ dist/
 .DS_Store
 prisma/migrations/*.sql.bak
 tick3t-frontend/
-vouch-frontend/
