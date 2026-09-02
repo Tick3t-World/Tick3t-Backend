@@ -5,8 +5,9 @@
 - **digital-event-key-74** — React/Vite organizer + user web dashboard (`chibhanzi/digital-event-key-74`)
 - **Vouch mobile** — React Native Expo ticket validator / scanner app (`chibhanzi/Vouch-mobile`)
 
-All three clients are fully mocked today. Integration packages in `client-integrations/`
-contain ready-to-drop-in API service layers and replacement AuthContext files for each repo.
+Vouch mobile is connected directly to this backend from the verified checkout at
+`vouch-mobile/artifacts/mobile/`. Tick3t mobile and the organizer web app still
+have reusable integration packages in `client-integrations/` but remain mocked.
 
 ## Architecture Overview
 
@@ -32,6 +33,8 @@ src/
   middleware/        # authenticate, requireRole, apiKey
   services/          # Business logic (auth, user, event, ticket, marketplace, payment, vouch, developer, admin)
   routes/            # HTTP route handlers (auth, users, organizers, events, tickets, marketplace, payments, ton, vouch, developer, admin)
+vouch-mobile/
+  artifacts/mobile/  # Verified Expo checkout from github.com/chibhanzi/Vouch-mobile
 prisma/
   schema.prisma      # Full 26-table schema
   seed.ts            # Demo data seeder

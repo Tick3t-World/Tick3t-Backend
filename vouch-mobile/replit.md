@@ -36,9 +36,9 @@ Expo React Native mobile app. A digital ticket validator with two roles:
 - **Organizer**: Full access — dashboard, events, team, analytics
 - **Validator**: Ticket scanning — QR scanner, scan activity, team status, settings
 
-**Auth (demo credentials):**
-- Organizer: `organizer@event.com` / `password`
-- Validator: `validator@event.com` / `VAL001` / `password`
+**Auth:** Uses the root Fastify backend with JWT access and refresh tokens.
+Organizers sign in with their backend account. Validators also provide the
+six-character event code assigned to their account.
 
 **Screens:**
 - `app/login.tsx` — dual-role login (Organizer / Validator tabs)
@@ -51,10 +51,15 @@ Expo React Native mobile app. A digital ticket validator with two roles:
 - `app/validator/team.tsx` — team sync and validator leaderboard
 - `app/validator/settings.tsx` — profile and sign out
 
-**State:** `context/AuthContext.tsx` — auth + all mock data (AsyncStorage persistence)
+**State:** `context/AuthContext.tsx` — backend-backed auth, event data, staff
+management, scan history, and WebSocket attendance updates
 **Colors:** `constants/colors.ts` — Vouch dark navy (#1B3A7A) brand palette
 
 **Packages:** expo-camera (~16.1.9) for QR scanning
+
+**Backend configuration:** See `README-BACKEND.md`. Set
+`EXPO_PUBLIC_API_URL` for a deployed backend; Replit development builds use
+`EXPO_PUBLIC_DOMAIN` automatically.
 
 ### API Server (artifacts/api-server)
 
