@@ -215,7 +215,10 @@ export async function getEventStaff(eventId: string, requesterId: string) {
 
   return prisma.eventStaff.findMany({
     where: { eventId },
-    include: { user: { include: { profile: true } } },
+    include: {
+      user: { include: { profile: true } },
+      event: { select: { eventCode: true } },
+    },
     orderBy: { joinedAt: 'asc' },
   });
 }
@@ -276,12 +279,13 @@ export async function getEventStats(eventId: string, scannerId: string) {
     throw Object.assign(new Error('Forbidden'), { statusCode: 403 });
   }
 
-  const [total, valid, invalid, suspicious, capacity] = await Promise.all([
+  const [total, valid, invalid, suspicious, capacity, ticketsSold] = await Promise.all([
     prisma.scanLog.count({ where: { eventId } }),
     prisma.scanLog.count({ where: { eventId, result: 'valid' } }),
     prisma.scanLog.count({ where: { eventId, result: 'invalid' } }),
     prisma.scanLog.count({ where: { eventId, result: 'suspicious' } }),
     prisma.event.findUnique({ where: { id: eventId }, select: { totalCapacity: true } }),
+    prisma.ticket.count({ where: { eventId } }),
   ]);
 
   const recentScans = await prisma.scanLog.findMany({
@@ -300,6 +304,7 @@ export async function getEventStats(eventId: string, scannerId: string) {
     invalidTickets: invalid,
     suspiciousTickets: suspicious,
     capacity: capacity?.totalCapacity ?? 0,
+    ticketsSold,
     attendanceRate: capacity?.totalCapacity ? Math.round((valid / capacity.totalCapacity) * 100) : 0,
     recentScans,
   };

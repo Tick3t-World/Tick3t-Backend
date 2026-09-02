@@ -1,4 +1,4 @@
 - [Tick3t backend architecture](tick3t-backend.md) — Fastify+Prisma backend serving both Tick3t web and Vouch mobile; key design decisions and gotchas
 - [Payment idempotency pattern](payment-idempotency.md) — atomic updateMany(WHERE status=pending→processing) guard used for ticket issuance and resale fulfillment
-- [Three-client integration](three-client-integration.md) — all three clients (Tick3t mobile, digital-event-key-74, Vouch mobile) are fully mocked; integration packages live in client-integrations/
+- [Three-client integration](three-client-integration.md) — Vouch Expo now uses the backend directly; Tick3t mobile and organizer web remain mocked
 - [Fastify WebSocket handler API](fastify-websocket-handler-api.md) — the installed plugin passes the WebSocket directly; wrapping it as connection.socket breaks every accepted socket.

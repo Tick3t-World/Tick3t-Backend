@@ -53,7 +53,21 @@ export default async function authRoutes(fastify: FastifyInstance) {
           status: 'active',
           event: { eventCode: body.validatorCode.toUpperCase() },
         },
-        include: { event: { select: { id: true, title: true, startsAt: true } } },
+        include: {
+          event: {
+            select: {
+              id: true,
+              title: true,
+              eventCode: true,
+              startsAt: true,
+              endsAt: true,
+              venueName: true,
+              locationCity: true,
+              totalCapacity: true,
+              status: true,
+            },
+          },
+        },
         orderBy: { joinedAt: 'desc' },
       });
       // Attach staff context to the response; the client decides which event to open

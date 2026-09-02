@@ -11,7 +11,18 @@ description: State of the three client repos and how the backend serves them; re
 |---|---|---|---|
 | Tick3t mobile | chibhanzi/Tick3t-App (artifacts/tick3t/) | React Native Expo | Fully mocked, no real API calls |
 | Web organizer | chibhanzi/digital-event-key-74 | React/Vite (Lovable origin) | Fully mocked, was Supabase |
-| Vouch mobile | chibhanzi/Vouch-mobile (artifacts/mobile/) | React Native Expo | Fully mocked, AsyncStorage |
+| Vouch mobile | workspace `vouch-mobile/artifacts/mobile/` | React Native Expo | Connected directly to the Fastify backend |
+
+The checked-in Vouch Expo app is the active source of truth. It uses real JWT
+sessions, assigned events, signed QR validation, scan history, staff management,
+and live WebSocket attendance updates. Do not replace this with the older
+drop-in template.
+
+**Why:** An earlier integration covered only reusable templates and was mistaken
+for a connection to the actual Expo app.
+
+**How to apply:** Make future Vouch changes in the checked-in Expo source and
+verify both its typecheck and the Fastify test suite.
 
 ## Backend Integration Packages
 
