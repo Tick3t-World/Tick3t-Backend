@@ -8,6 +8,7 @@
  */
 
 import { apiClient, tokenStore, ApiError, refreshAccessToken } from './api-base';
+import { openVouchLiveWebSocket } from '../shared/vouch-live-websocket';
 export { tokenStore, ApiError };
 
 const WS_BASE_URL =
@@ -179,64 +180,14 @@ export const scanner = {
       onError?: (err: Event) => void;
     }
   ): () => void {
-    const getToken = async () => {
-      const token = await tokenStore.getAccessToken();
-      return token ?? '';
-    };
-
-    let ws: WebSocket | null = null;
-    let closed = false;
-    let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
-    let reconnectAttempt = 0;
-
-    const connect = async (forceRefresh = false) => {
-      if (closed) return;
-      let token: string;
-      try {
-        token = forceRefresh ? await refreshAccessToken() : await getToken();
-      } catch {
-        return;
-      }
-      if (closed || !token) return;
-      ws = new WebSocket(`${WS_BASE_URL.replace(/^http/, 'ws')}/ws/vouch/${eventId}?token=${token}`);
-
-      ws.onopen = () => {
-        reconnectAttempt = 0;
-      };
-      ws.onmessage = (e) => {
-        try {
-          const msg = JSON.parse(e.data);
-          if (msg.type === 'stats' || msg.type === 'initial_stats' || msg.type === 'stats_update') {
-            handlers.onStats?.(msg.data);
-          }
-          if (msg.type === 'scan_result') handlers.onScan?.(msg.data);
-          if (msg.type === 'ping') ws?.send(JSON.stringify({ type: 'pong' }));
-        } catch {}
-      };
-      ws.onerror = (e) => handlers.onError?.(e);
-      ws.onclose = (event) => {
-        ws = null;
-        if (closed) return;
-        if (event.code === 1008 && event.reason !== 'Access token expired') {
-          closed = true;
-          return;
-        }
-        const delay = Math.min(1000 * 2 ** reconnectAttempt, 15000);
-        reconnectAttempt += 1;
-        reconnectTimer = setTimeout(
-          () => connect(event.code === 1008 && event.reason === 'Access token expired'),
-          delay,
-        );
-      };
-    };
-
-    connect();
-
-    return () => {
-      closed = true;
-      if (reconnectTimer) clearTimeout(reconnectTimer);
-      ws?.close();
-    };
+    return openVouchLiveWebSocket({
+      eventId,
+      wsBaseUrl: WS_BASE_URL,
+      getAccessToken: async () => (await tokenStore.getAccessToken()) ?? '',
+      refreshAccessToken,
+      handlers,
+      createSocket: (url) => new WebSocket(url),
+    });
   },
 };
 

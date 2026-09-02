@@ -55,7 +55,7 @@ export function disconnectUserFromEvent(eventId: string, userId: string) {
 
 export default async function vouchWsRoutes(fastify: FastifyInstance) {
   // WS /ws/vouch/:eventId?token=<jwt>
-  fastify.get('/vouch/:eventId', { websocket: true }, async (connection, request) => {
+  fastify.get('/vouch/:eventId', { websocket: true }, async (socket, request) => {
     const { eventId } = request.params as { eventId: string };
     const token = (request.query as any).token as string;
 
@@ -64,15 +64,15 @@ export default async function vouchWsRoutes(fastify: FastifyInstance) {
     try {
       user = jwt.verify(token, config.jwt.accessSecret) as JwtPayload;
     } catch {
-      connection.socket.send(JSON.stringify({ error: 'Unauthorized' }));
-      connection.socket.close(1008, 'Unauthorized');
+      socket.send(JSON.stringify({ error: 'Unauthorized' }));
+      socket.close(1008, 'Unauthorized');
       return;
     }
 
     // Require access token specifically — refresh tokens must not grant dashboard access
     if (user.type !== 'access') {
-      connection.socket.send(JSON.stringify({ error: 'Access token required' }));
-      connection.socket.close(1008, 'Unauthorized');
+      socket.send(JSON.stringify({ error: 'Access token required' }));
+      socket.close(1008, 'Unauthorized');
       return;
     }
 
@@ -88,8 +88,8 @@ export default async function vouchWsRoutes(fastify: FastifyInstance) {
     const isOrganizer = event?.organizerId === user.sub;
 
     if (!isActiveStaff && !isOrganizer) {
-      connection.socket.send(JSON.stringify({ error: 'Not authorized for this event' }));
-      connection.socket.close(1008, 'Forbidden');
+      socket.send(JSON.stringify({ error: 'Not authorized for this event' }));
+      socket.close(1008, 'Forbidden');
       return;
     }
 
@@ -98,8 +98,8 @@ export default async function vouchWsRoutes(fastify: FastifyInstance) {
       eventId,
       userId: user.sub,
       expiresAt: ((user as JwtPayload & { exp?: number }).exp ?? 0) * 1000,
-      send: (data) => connection.socket.send(data),
-      close: (code, reason) => connection.socket.close(code, reason),
+      send: (data) => socket.send(data),
+      close: (code, reason) => socket.close(code, reason),
     };
 
     if (!eventClients.has(eventId)) eventClients.set(eventId, new Set());
@@ -114,7 +114,7 @@ export default async function vouchWsRoutes(fastify: FastifyInstance) {
       prisma.scanLog.count({ where: { eventId, result: 'suspicious' } }),
     ]);
 
-    connection.socket.send(JSON.stringify({
+    socket.send(JSON.stringify({
       type: 'initial_stats',
       data: { valid, invalid, suspicious, total: valid + invalid + suspicious },
     }));
@@ -123,17 +123,17 @@ export default async function vouchWsRoutes(fastify: FastifyInstance) {
     const pingInterval = setInterval(() => {
       try {
         if (client.expiresAt <= Date.now()) {
-          connection.socket.close(1008, 'Access token expired');
+          socket.close(1008, 'Access token expired');
           clearInterval(pingInterval);
           return;
         }
-        connection.socket.send(JSON.stringify({ type: 'ping' }));
+        socket.send(JSON.stringify({ type: 'ping' }));
       } catch {
         clearInterval(pingInterval);
       }
     }, 30000);
 
-    connection.socket.on('message', (raw: Buffer | string) => {
+    socket.on('message', (raw: Buffer | string) => {
       // Client can send { type: 'pong' } or { type: 'request_stats' }
       try {
         const msg = JSON.parse(raw.toString());
@@ -143,7 +143,7 @@ export default async function vouchWsRoutes(fastify: FastifyInstance) {
             prisma.scanLog.count({ where: { eventId, result: 'invalid' } }),
             prisma.scanLog.count({ where: { eventId, result: 'suspicious' } }),
           ]).then(([v, inv, sus]) => {
-            connection.socket.send(JSON.stringify({
+            socket.send(JSON.stringify({
               type: 'stats_update',
               data: { valid: v, invalid: inv, suspicious: sus, total: v + inv + sus },
             }));
@@ -154,7 +154,7 @@ export default async function vouchWsRoutes(fastify: FastifyInstance) {
       }
     });
 
-    connection.socket.on('close', () => {
+    socket.on('close', () => {
       clearInterval(pingInterval);
       eventClients.get(eventId)?.delete(client);
       if (eventClients.get(eventId)?.size === 0) {
