@@ -1,9 +1,9 @@
 [build]
 builder = "nixpacks"
-buildCommand = "npm install && npm run db:generate && npm run build"
+buildCommand = "npm ci && npm run db:generate && npm run build"
 
 [deploy]
-startCommand = "npx prisma db push && npm start"
+startCommand = "npm run db:migrate && npm start"
 healthcheckPath = "/health"
 healthcheckTimeout = 30
 restartPolicyType = "on_failure"
