@@ -42,17 +42,10 @@ export async function buildApp() {
     // In production restrict to known client origins.
     origin: config.isDev
       ? true
-      : [
-          config.frontendUrl,
-          config.vouchUrl,
-          'http://localhost:5173',
-          'http://localhost:5174',
-          'http://localhost:8081', // Expo Metro
-          'exp://localhost:8081',
-          /\.tick3t\.co$/,
-          /\.replit\.dev$/,
-          /\.replit\.app$/,
-        ],
+      : [config.frontendUrl, config.vouchUrl].filter(origin => {
+          try { return new URL(origin).protocol === 'https:'; }
+          catch { return false; }
+        }),
     credentials: true,
     methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
     allowedHeaders: ['Content-Type', 'Authorization', 'X-API-Key'],

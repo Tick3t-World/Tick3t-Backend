@@ -1,4 +1,4 @@
-import { FastifyInstance } from 'fastify';
+import { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
 import { z } from 'zod';
 import { randomBytes } from 'crypto';
 import * as authService from '../../services/auth.service';
@@ -6,6 +6,17 @@ import { authenticate } from '../../middleware/authenticate';
 import { createOtc, consumeOtc } from '../../lib/onetimecode';
 import { parseCookies, buildSetCookie, buildClearCookie } from '../../lib/cookies';
 
+import { config } from '../../config';
+
+const WEB_COOKIE = 'tick3t_refresh';
+const WEB_PATH = '/api/auth/web';
+async function requireWebOrigin(request: FastifyRequest, reply: FastifyReply) {
+  if (request.headers.origin !== config.frontendUrl) return reply.code(403).send({error: 'Invalid origin'});
+}
+function webCookie(reply: FastifyReply, token: string) {
+  reply.header('Cache-Control', 'no-store');
+  reply.header('Set-Cookie', buildSetCookie(WEB_COOKIE, token, {httpOnly:true, secure:true, sameSite:'strict', path:WEB_PATH, maxAgeSeconds:30*86400}));
+}
 const OAUTH_STATE_COOKIE = 'oauth_state';
 const OAUTH_STATE_TTL_MS = 10 * 60 * 1000; // 10 minutes
 
@@ -23,6 +34,33 @@ const loginSchema = z.object({
 });
 
 export default async function authRoutes(fastify: FastifyInstance) {
+  // Browser-only routes are proxied through the website's same-origin /api path.
+  fastify.post('/web/login', {preHandler: requireWebOrigin}, async (request, reply) => {
+    const body = loginSchema.parse(request.body);
+    const {refreshToken, ...result} = await authService.loginUser(body.email, body.password);
+    webCookie(reply, refreshToken);
+    return reply.send(result);
+  });
+  fastify.post('/web/register', {preHandler: requireWebOrigin}, async (request, reply) => {
+    const {refreshToken, ...result} = await authService.registerUser(registerSchema.parse(request.body));
+    webCookie(reply, refreshToken);
+    return reply.code(201).send(result);
+  });
+  fastify.post('/web/refresh', {preHandler: requireWebOrigin}, async (request, reply) => {
+    const token = parseCookies(request.headers.cookie)[WEB_COOKIE];
+    if (!token) return reply.code(401).send({error:'No session'});
+    const {refreshToken, ...result} = await authService.refreshAccessToken(token);
+    webCookie(reply, refreshToken);
+    return reply.send(result);
+  });
+  fastify.post('/web/logout', {preHandler: requireWebOrigin}, async (request, reply) => {
+    const token = parseCookies(request.headers.cookie)[WEB_COOKIE];
+    if (token) await authService.logoutUser(token);
+    reply.header('Cache-Control', 'no-store');
+    reply.header('Set-Cookie', buildSetCookie(WEB_COOKIE, '', {httpOnly:true, secure:true, sameSite:'strict', path:WEB_PATH, maxAgeSeconds:0}));
+    return reply.send({message:'Logged out'});
+  });
+
   // POST /auth/register
   fastify.post('/register', async (request, reply) => {
     const body = registerSchema.parse(request.body);
