@@ -1,0 +1,25 @@
+name: Browser session checks
+on:
+  pull_request:
+  push:
+    branches: [fix/browser-session-cookies]
+permissions:
+  contents: read
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    env:
+      NODE_ENV: test
+      DATABASE_URL: postgresql://test:test@localhost:5432/test
+      JWT_ACCESS_SECRET: test-only-access-secret-not-for-production
+      JWT_REFRESH_SECRET: test-only-refresh-secret-not-for-production
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci --include=dev
+      - run: npm run db:generate
+      - run: npm run build
+      - run: npm test
