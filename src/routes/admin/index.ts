@@ -11,11 +11,18 @@ export default async function adminRoutes(fastify: FastifyInstance) {
     if (!reply.sent) await requireRole('admin')(request, reply);
   });
 
-  // Read-only Command Center overview. Monetary amounts remain grouped by currency.
-  fastify.get('/command-center/overview', async (request, reply) => {
+  // Dedicated permission gate for new management routes. Disabled unless explicitly configured.
+  async function commandCenterAccess(request: import('fastify').FastifyRequest, reply: import('fastify').FastifyReply) {
     reply.header('Cache-Control', 'no-store');
-    const role = await (await import('../../lib/prisma')).default.userRole.findUnique({ where: { userId: request.user!.sub }, select: { role: true } });
-    if (role?.role !== 'admin') return reply.code(403).send({ error: 'Current administrator role required' });
+    const prisma = (await import('../../lib/prisma')).default;
+    const role = await prisma.userRole.findUnique({ where: { userId: request.user!.sub }, select: { role: true } });
+    const allowed = (process.env.COMMAND_CENTER_STAFF_IDS ?? '').split(',').map(id => id.trim()).filter(Boolean);
+    if (role?.role !== 'admin' || !allowed.includes(request.user!.sub)) return reply.code(403).send({ error: 'Command Center access denied' });
+    request.log.info({ actorId: request.user!.sub, operation: 'command_center_read', route: request.routeOptions.url }, 'Management access');
+  }
+
+  // Read-only Command Center overview. Monetary amounts remain grouped by currency.
+  fastify.get('/command-center/overview', { preHandler: commandCenterAccess }, async () => {
     const prisma = (await import('../../lib/prisma')).default;
     const [users, organizers, events, tickets, pendingOrganizers, pendingPayouts, openFlags, payments] = await Promise.all([
       prisma.user.count(),
@@ -32,11 +39,8 @@ export default async function adminRoutes(fastify: FastifyInstance) {
 
   // Separate read-only management endpoints; never serialize full user or ticket records.
   const managementQuery = z.object({ page: z.coerce.number().int().min(1).max(10000).default(1), limit: z.coerce.number().int().min(1).max(100).default(25) });
-  fastify.get('/command-center/:resource', async (request, reply) => {
-    reply.header('Cache-Control', 'no-store');
+  fastify.get('/command-center/:resource', { preHandler: commandCenterAccess }, async (request) => {
     const prisma = (await import('../../lib/prisma')).default;
-    const role = await prisma.userRole.findUnique({ where: { userId: request.user!.sub }, select: { role: true } });
-    if (role?.role !== 'admin') return reply.code(403).send({ error: 'Current administrator role required' });
     const { resource } = z.object({ resource: z.enum(['users', 'organizers', 'events', 'tickets', 'payments', 'payouts', 'marketplace', 'scans', 'flags', 'nfts']) }).parse(request.params);
     const { page, limit } = managementQuery.parse(request.query);
     const pagination = { skip: (page - 1) * limit, take: limit };
