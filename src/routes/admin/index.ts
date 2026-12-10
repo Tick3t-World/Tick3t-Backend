@@ -37,12 +37,18 @@ export default async function adminRoutes(fastify: FastifyInstance) {
     const prisma = (await import('../../lib/prisma')).default;
     const role = await prisma.userRole.findUnique({ where: { userId: request.user!.sub }, select: { role: true } });
     if (role?.role !== 'admin') return reply.code(403).send({ error: 'Current administrator role required' });
-    const { resource } = z.object({ resource: z.enum(['users', 'organizers', 'events', 'tickets']) }).parse(request.params);
+    const { resource } = z.object({ resource: z.enum(['users', 'organizers', 'events', 'tickets', 'payments', 'payouts', 'marketplace', 'scans', 'flags', 'nfts']) }).parse(request.params);
     const { page, limit } = managementQuery.parse(request.query);
     const pagination = { skip: (page - 1) * limit, take: limit };
     if (resource === 'users') return { page, limit, items: await prisma.user.findMany({ ...pagination, orderBy: [{ createdAt: 'desc' }, { id: 'asc' }], select: { id: true, createdAt: true, emailVerifiedAt: true, profile: { select: { displayName: true } }, role: { select: { role: true } } } }) };
     if (resource === 'organizers') return { page, limit, items: await prisma.organizerProfile.findMany({ ...pagination, orderBy: [{ createdAt: 'desc' }, { id: 'asc' }], select: { id: true, businessName: true, verificationStatus: true, createdAt: true } }) };
     if (resource === 'events') return { page, limit, items: await prisma.event.findMany({ ...pagination, orderBy: [{ createdAt: 'desc' }, { id: 'asc' }], select: { id: true, title: true, status: true, startsAt: true, locationCountry: true, totalCapacity: true, organizerId: true } }) };
+    if (resource === 'payments') return { page, limit, items: await prisma.payment.findMany({ ...pagination, orderBy: [{ createdAt: 'desc' }, { id: 'asc' }], select: { id: true, eventId: true, amount: true, currency: true, paymentMethod: true, status: true, platformFeeAmount: true, createdAt: true } }) };
+    if (resource === 'payouts') return { page, limit, items: await prisma.payout.findMany({ ...pagination, orderBy: [{ requestedAt: 'desc' }, { id: 'asc' }], select: { id: true, recipientType: true, amount: true, currency: true, method: true, status: true, requestedAt: true } }) };
+    if (resource === 'marketplace') return { page, limit, items: await prisma.marketplaceListing.findMany({ ...pagination, orderBy: [{ listedAt: 'desc' }, { id: 'asc' }], select: { id: true, ticketId: true, askingPrice: true, currency: true, status: true, listedAt: true } }) };
+    if (resource === 'scans') return { page, limit, items: await prisma.scanLog.findMany({ ...pagination, orderBy: [{ createdAt: 'desc' }, { id: 'asc' }], select: { id: true, eventId: true, result: true, createdAt: true, syncedAt: true } }) };
+    if (resource === 'flags') return { page, limit, items: await prisma.flaggedTicket.findMany({ ...pagination, orderBy: { id: 'desc' }, select: { id: true, eventId: true, ticketId: true, status: true, priority: true } }) };
+    if (resource === 'nfts') return { page, limit, items: await prisma.ticket.findMany({ ...pagination, where: { tonNftAddress: { not: null } }, orderBy: [{ createdAt: 'desc' }, { id: 'asc' }], select: { id: true, eventId: true, tonNftAddress: true, tonTxHash: true, status: true } }) };
     return { page, limit, items: await prisma.ticket.findMany({ ...pagination, orderBy: [{ createdAt: 'desc' }, { id: 'asc' }], select: { id: true, eventId: true, ticketTierId: true, status: true, category: true, createdAt: true, usedAt: true } }) };
   });
 
