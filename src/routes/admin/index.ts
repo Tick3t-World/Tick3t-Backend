@@ -30,6 +30,22 @@ export default async function adminRoutes(fastify: FastifyInstance) {
     return { generatedAt: new Date().toISOString(), users, organizers, publishedEvents: events, ticketRecords: tickets, pendingOrganizers, pendingPayouts, openFlags, completedPayments: payments.map(p => ({ currency: p.currency, gross: p._sum.amount?.toString() ?? '0', recordedFees: p._sum.platformFeeAmount?.toString() ?? null, count: p._count._all })) };
   });
 
+  // Separate read-only management endpoints; never serialize full user or ticket records.
+  const managementQuery = z.object({ page: z.coerce.number().int().min(1).max(10000).default(1), limit: z.coerce.number().int().min(1).max(100).default(25) });
+  fastify.get('/command-center/:resource', async (request, reply) => {
+    reply.header('Cache-Control', 'no-store');
+    const prisma = (await import('../../lib/prisma')).default;
+    const role = await prisma.userRole.findUnique({ where: { userId: request.user!.sub }, select: { role: true } });
+    if (role?.role !== 'admin') return reply.code(403).send({ error: 'Current administrator role required' });
+    const { resource } = z.object({ resource: z.enum(['users', 'organizers', 'events', 'tickets']) }).parse(request.params);
+    const { page, limit } = managementQuery.parse(request.query);
+    const pagination = { skip: (page - 1) * limit, take: limit };
+    if (resource === 'users') return { page, limit, items: await prisma.user.findMany({ ...pagination, orderBy: [{ createdAt: 'desc' }, { id: 'asc' }], select: { id: true, createdAt: true, emailVerifiedAt: true, profile: { select: { displayName: true } }, role: { select: { role: true } } } }) };
+    if (resource === 'organizers') return { page, limit, items: await prisma.organizerProfile.findMany({ ...pagination, orderBy: [{ createdAt: 'desc' }, { id: 'asc' }], select: { id: true, businessName: true, verificationStatus: true, createdAt: true } }) };
+    if (resource === 'events') return { page, limit, items: await prisma.event.findMany({ ...pagination, orderBy: [{ createdAt: 'desc' }, { id: 'asc' }], select: { id: true, title: true, status: true, startsAt: true, locationCountry: true, totalCapacity: true, organizerId: true } }) };
+    return { page, limit, items: await prisma.ticket.findMany({ ...pagination, orderBy: [{ createdAt: 'desc' }, { id: 'asc' }], select: { id: true, eventId: true, ticketTierId: true, status: true, category: true, createdAt: true, usedAt: true } }) };
+  });
+
   // GET /admin/stats
   fastify.get('/stats', async () => adminService.getPlatformStats());
 
