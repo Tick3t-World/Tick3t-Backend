@@ -240,7 +240,8 @@ export async function refreshAccessToken(token: string) {
   }
 
   // Rotate: revoke old, issue new
-  await prisma.refreshToken.update({ where: { id: stored.id }, data: { revokedAt: new Date() } });
+  const claimed = await prisma.refreshToken.updateMany({ where: { id: stored.id, revokedAt: null, expiresAt: { gt: new Date() } }, data: { revokedAt: new Date() } });
+  if (claimed.count !== 1) throw Object.assign(new Error('Refresh token expired or revoked'), { statusCode: 401 });
 
   const user = await prisma.user.findUnique({
     where: { id: payload.sub },
