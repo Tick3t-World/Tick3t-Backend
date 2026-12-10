@@ -11,6 +11,22 @@ export default async function adminRoutes(fastify: FastifyInstance) {
     if (!reply.sent) await requireRole('admin')(request, reply);
   });
 
+  // Read-only Command Center overview. Monetary amounts remain grouped by currency.
+  fastify.get('/command-center/overview', async () => {
+    const prisma = (await import('../../lib/prisma')).default;
+    const [users, organizers, events, tickets, pendingOrganizers, pendingPayouts, openFlags, payments] = await Promise.all([
+      prisma.user.count(),
+      prisma.organizerProfile.count(),
+      prisma.event.count({ where: { status: 'published' } }),
+      prisma.ticket.count(),
+      prisma.organizerProfile.count({ where: { verificationStatus: 'pending' } }),
+      prisma.payout.count({ where: { status: 'pending' } }),
+      prisma.flaggedTicket.count({ where: { status: 'open' } }),
+      prisma.payment.groupBy({ by: ['currency'], where: { status: 'completed' }, _sum: { amount: true, platformFeeAmount: true }, _count: { _all: true } }),
+    ]);
+    return { generatedAt: new Date().toISOString(), users, organizers, publishedEvents: events, ticketRecords: tickets, pendingOrganizers, pendingPayouts, openFlags, completedPayments: payments.map(p => ({ currency: p.currency, gross: p._sum.amount?.toString() ?? '0', recordedFees: p._sum.platformFeeAmount?.toString() ?? null, count: p._count._all })) };
+  });
+
   // GET /admin/stats
   fastify.get('/stats', async () => adminService.getPlatformStats());
 
