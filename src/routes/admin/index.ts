@@ -12,7 +12,10 @@ export default async function adminRoutes(fastify: FastifyInstance) {
   });
 
   // Read-only Command Center overview. Monetary amounts remain grouped by currency.
-  fastify.get('/command-center/overview', async () => {
+  fastify.get('/command-center/overview', async (request, reply) => {
+    reply.header('Cache-Control', 'no-store');
+    const role = await (await import('../../lib/prisma')).default.userRole.findUnique({ where: { userId: request.user!.sub }, select: { role: true } });
+    if (role?.role !== 'admin') return reply.code(403).send({ error: 'Current administrator role required' });
     const prisma = (await import('../../lib/prisma')).default;
     const [users, organizers, events, tickets, pendingOrganizers, pendingPayouts, openFlags, payments] = await Promise.all([
       prisma.user.count(),
