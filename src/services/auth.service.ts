@@ -21,6 +21,7 @@ export function signAccessToken(payload: Omit<JwtPayload, 'type'>): string {
 
 export function signRefreshToken(payload: Omit<JwtPayload, 'type'>): string {
   return jwt.sign({ ...payload, type: 'refresh' }, config.jwt.refreshSecret, {
+    jwtid: randomBytes(32).toString('hex'),
     expiresIn: config.jwt.refreshExpires as any,
   });
 }
@@ -137,7 +138,7 @@ export async function handleGoogleCallback(code: string) {
     audience: config.google.clientId,
   });
   const payload = ticket.getPayload();
-  if (!payload?.email) throw new Error('Google auth failed');
+  if (!payload?.email || !payload.email_verified) throw new Error('Google auth failed');
 
   const { sub: googleId, email, name } = payload;
 
@@ -176,6 +177,7 @@ export async function handleGoogleCallback(code: string) {
 // ─── Telegram OAuth ───────────────────────────────────────────────────────────
 
 export async function handleTelegramLogin(data: Record<string, string>) {
+  if (!config.telegram.botToken) throw Object.assign(new Error('Telegram login unavailable'), { statusCode: 503 });
   // Verify Telegram hash
   const { hash, ...fields } = data;
   const checkString = Object.keys(fields)
@@ -189,7 +191,7 @@ export async function handleTelegramLogin(data: Record<string, string>) {
   if (hash !== expectedHash) throw Object.assign(new Error('Invalid Telegram auth'), { statusCode: 401 });
 
   const authDate = parseInt(fields.auth_date, 10);
-  if (Date.now() / 1000 - authDate > 86400) {
+  if (!Number.isFinite(authDate) || authDate > Date.now() / 1000 + 60 || Date.now() / 1000 - authDate > 86400) {
     throw Object.assign(new Error('Telegram auth expired'), { statusCode: 401 });
   }
 
