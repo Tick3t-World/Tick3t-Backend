@@ -10,7 +10,7 @@ import { config } from '../../config';
 
 const WEB_COOKIE = 'tick3t_refresh';
 const WEB_PATH = '/api/auth/web';
-function requireWebOrigin(request: FastifyRequest, reply: FastifyReply) {
+async function requireWebOrigin(request: FastifyRequest, reply: FastifyReply) {
   if (request.headers.origin !== config.frontendUrl) return reply.code(403).send({error: 'Invalid origin'});
 }
 function webCookie(reply: FastifyReply, token: string) {
