@@ -8,6 +8,7 @@ permissions:
 jobs:
   checks:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     services:
       postgres:
         image: postgres:18
@@ -38,3 +39,4 @@ jobs:
       - run: npm run build
       - run: npx prisma db push --skip-generate
       - run: npm test
+        timeout-minutes: 5
