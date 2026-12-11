@@ -1,3 +1,5 @@
+import {createRetailVoucherToken} from '../../services/retail-voucher-token.service';
+import {requestVoucherRedemption,approveVoucherRequest,declineVoucherRequest} from '../../services/retail-voucher-redemption.service';
 import {claimPaidRetailVoucher,listRetailVoucherWallet} from '../../services/retail-voucher.service';
 import {claimPromotionalRetailVoucher} from '../../services/retail-voucher.service';
 import {createRetailGiftToken} from '../../services/retail-gift-token.service';
@@ -36,6 +38,17 @@ export default async function giftRoutes(app: FastifyInstance) {
   app.post('/retail/:id/decline',async request=>declineRetailRedemption(request.user!.sub,z.object({id:z.string().min(1).max(128)}).strict().parse(request.params).id));
   app.get('/retail/:id/status',{config:{rateLimit:{max:30,timeWindow:'1 minute'}}},async request=>getRetailRequestStatus(request.user!.sub,z.object({id:z.string().min(1).max(128)}).strict().parse(request.params).id));
   app.post('/retail-vouchers/:productId/claim',{config:{rateLimit:{max:10,timeWindow:'1 minute'}}},async request=>claimPromotionalRetailVoucher(request.user!.sub,z.object({productId:z.string().min(1).max(128)}).strict().parse(request.params).productId));
+  const voucherIdParams=z.object({id:z.string().min(1).max(128)}).strict();
+  app.post('/retail-vouchers/presentation',{config:{rateLimit:{max:10,timeWindow:'1 minute'}}},async request=>createRetailVoucherToken(request.user!.sub,z.object({voucherId:z.string().min(1).max(128)}).strict().parse(request.body).voucherId));
+  app.post('/retail-vouchers/request',{config:{rateLimit:{max:10,timeWindow:'1 minute'}}},async (request,reply)=>{
+    if(!retailTestEnabled())return reply.code(503).send({error:'Retail redemption unavailable'});
+    return reply.code(201).send(await requestVoucherRedemption(request.user!.sub,request.body));
+  });
+  app.post('/retail-vouchers/requests/:id/approve',{config:{rateLimit:{max:10,timeWindow:'1 minute'}}},async (request,reply)=>{
+    if(!retailTestEnabled())return reply.code(503).send({error:'Retail redemption unavailable'});
+    return approveVoucherRequest(request.user!.sub,voucherIdParams.parse(request.params).id);
+  });
+  app.post('/retail-vouchers/requests/:id/decline',{config:{rateLimit:{max:10,timeWindow:'1 minute'}}},async request=>declineVoucherRequest(request.user!.sub,voucherIdParams.parse(request.params).id));
   app.get('/retail-vouchers/wallet',{config:{rateLimit:{max:30,timeWindow:'1 minute'}}},async request=>listRetailVoucherWallet(request.user!.sub));
   app.post('/retail-vouchers/received/:id/claim',{config:{rateLimit:{max:10,timeWindow:'1 minute'}}},async request=>claimPaidRetailVoucher(request.user!.sub,z.object({id:z.string().min(1).max(128)}).strict().parse(request.params).id));
   app.get('/retail-merchants', async request=>listGiftMerchants(request.query));
