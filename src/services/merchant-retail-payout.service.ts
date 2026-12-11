@@ -8,7 +8,11 @@ export async function balance(tx:Prisma.TransactionClient,merchantId:string){
  const payouts=await tx.merchantRetailPayout.aggregate({where:{merchantId,currency:'USD',status:{in:['pending','approved','paid']}},_sum:{amountMinor:true}});
  const earnedMinor=(gifts._sum.netMinor??0)+(vouchers._sum.netMinor??0);
  const committedMinor=payouts._sum.amountMinor??0;
- return {earnedMinor,committedMinor,availableMinor:earnedMinor-committedMinor,currency:'USD'};
+ // Test policy only; production reserve terms require commercial approval.
+ const reserveBps=Number(process.env.RETAIL_SETTLEMENT_RESERVE_BPS??'0');
+ if(!Number.isInteger(reserveBps)||reserveBps<0||reserveBps>10000)throw new Error('Invalid settlement reserve policy');
+ const reserveMinor=Number((BigInt(earnedMinor)*BigInt(reserveBps)+9999n)/10000n);
+ return {earnedMinor,committedMinor,reserveMinor,reserveBps,availableMinor:earnedMinor-committedMinor-reserveMinor,currency:'USD'};
 }
 async function requireOwner(tx:Prisma.TransactionClient,userId:string,merchantId:string){
  const member=await tx.merchantMember.findUnique({where:{merchantId_userId:{merchantId,userId}},include:{merchant:true}});
