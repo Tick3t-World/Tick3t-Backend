@@ -42,3 +42,12 @@ jobs:
       - run: npm run build
       - run: npx prisma db push --skip-generate
       - run: npm test
+      - name: Verify gift migrations against existing schema
+        env:
+          PGPASSWORD: postgres
+        run: |
+          psql -h localhost -U postgres -d tick3t_test -v ON_ERROR_STOP=1 -c 'DROP TABLE "voucher_redemptions", "promotional_vouchers", "gift_card_entries", "gift_cards";'
+          psql -h localhost -U postgres -d tick3t_test -v ON_ERROR_STOP=1 -f prisma/migrations/20261211050000_gift_card_ledger/migration.sql
+          psql -h localhost -U postgres -d tick3t_test -v ON_ERROR_STOP=1 -f prisma/migrations/20261211060000_promotional_vouchers/migration.sql
+          npm test
+
