@@ -1,3 +1,4 @@
+import { Prisma } from '@prisma/client';
 import { createHash, randomBytes } from 'node:crypto';
 import { z } from 'zod';
 import prisma from '../lib/prisma';
@@ -11,6 +12,12 @@ const branchInput = z.object({
  name: z.string().trim().min(2).max(100),
  address: z.string().trim().min(5).max(500),
 }).strict();
+async function serializable<T>(operation:(tx:Prisma.TransactionClient)=>Promise<T>, _options?:{isolationLevel:'Serializable'}):Promise<T> {
+ for(let attempt=0;;attempt++){
+  try{return await prisma.$transaction(operation,{isolationLevel:'Serializable'});}
+  catch(error){if(!(error instanceof Prisma.PrismaClientKnownRequestError)||error.code!=='P2034'||attempt>=3)throw error;await new Promise(resolve=>setTimeout(resolve,20*(attempt+1)+Math.floor(Math.random()*30)));}
+ }
+}
 const forbidden = () => Object.assign(new Error('Merchant access denied'), { statusCode: 403 });
 
 export async function registerMerchant(userId: string, raw: unknown) {
@@ -31,7 +38,7 @@ export async function listMyMerchants(userId: string) {
 }
 
 export async function listMerchantBranches(userId:string,merchantId:string) {
- return prisma.$transaction(async tx=>{
+ return serializable(async tx=>{
   const member=await tx.merchantMember.findUnique({where:{merchantId_userId:{merchantId,userId}},include:{merchant:true}});
   if(!member?.active || member.role==='cashier' || member.merchant.status==='suspended') throw forbidden();
   return tx.merchantBranch.findMany({where:{merchantId,...(member.role==='owner'?{}:{staffAssignments:{some:{memberId:member.id,merchantId}}})},orderBy:{createdAt:'desc'},take:100});
@@ -40,7 +47,7 @@ export async function listMerchantBranches(userId:string,merchantId:string) {
 
 export async function createMerchantBranch(userId:string,merchantId:string,raw:unknown) {
  const data=branchInput.parse(raw);
- return prisma.$transaction(async tx=>{
+ return serializable(async tx=>{
   const member=await tx.merchantMember.findUnique({where:{merchantId_userId:{merchantId,userId}},include:{merchant:true}});
   if(!member?.active || member.role!=='owner' || member.merchant.status==='suspended') throw forbidden();
   return tx.merchantBranch.create({data:{...data,merchantId}});
@@ -53,7 +60,7 @@ export async function createMerchantBranch(userId:string,merchantId:string,raw:u
 export async function assignMerchantStaff(ownerId:string,merchantId:string,raw:unknown) {
  const data=z.object({userId:z.string().min(1).max(128),role:z.enum(['manager','cashier']),branchIds:z.array(z.string().min(1).max(128)).min(1).max(100)}).strict().parse(raw);
  const branchIds=[...new Set(data.branchIds)];
- return prisma.$transaction(async tx=>{
+ return serializable(async tx=>{
   const owner=await tx.merchantMember.findUnique({where:{merchantId_userId:{merchantId,userId:ownerId}},include:{merchant:true}});
   if(!owner?.active||owner.role!=='owner'||owner.merchant.status==='suspended'||data.userId===ownerId)throw forbidden();
   const user=await tx.user.findUnique({where:{id:data.userId},select:{emailVerifiedAt:true}});
@@ -70,7 +77,7 @@ export async function assignMerchantStaff(ownerId:string,merchantId:string,raw:u
 }
 
 export async function revokeMerchantStaff(ownerId:string,merchantId:string,memberId:string) {
- return prisma.$transaction(async tx=>{
+ return serializable(async tx=>{
   const owner=await tx.merchantMember.findUnique({where:{merchantId_userId:{merchantId,userId:ownerId}}});
   if(!owner?.active||owner.role!=='owner')throw forbidden();
   const result=await tx.merchantMember.updateMany({where:{id:memberId,merchantId,role:{not:'owner'}},data:{active:false}});
@@ -85,7 +92,7 @@ export async function inviteMerchantStaff(ownerId:string,merchantId:string,raw:u
  const data=z.object({email:z.string().trim().email().max(254),role:z.enum(['manager','cashier']),branchIds:z.array(z.string().min(1).max(128)).min(1).max(100)}).strict().parse(raw);
  const email=data.email.toLowerCase(),branchIds=[...new Set(data.branchIds)];
  const token=randomBytes(32).toString('hex');
- const invite=await prisma.$transaction(async tx=>{
+ const invite=await serializable(async tx=>{
   const owner=await tx.merchantMember.findUnique({where:{merchantId_userId:{merchantId,userId:ownerId}},include:{merchant:true,user:true}});
   if(!owner?.active||owner.role!=='owner'||owner.merchant.status==='suspended'||owner.user.email.toLowerCase()===email)throw forbidden();
   if(await tx.merchantBranch.count({where:{merchantId,id:{in:branchIds},active:true}})!==branchIds.length)throw forbidden();
@@ -105,7 +112,7 @@ export async function inviteMerchantStaff(ownerId:string,merchantId:string,raw:u
 
 export async function acceptMerchantInvitation(userId:string,raw:unknown) {
  const token=z.string().regex(/^[a-f0-9]{64}$/).parse(raw);
- return prisma.$transaction(async tx=>{
+ return serializable(async tx=>{
   const now=new Date();
   const invite=await tx.merchantStaffInvitation.findUnique({where:{tokenHash:createHash('sha256').update(token).digest('hex')},include:{merchant:true}});
   const user=await tx.user.findUnique({where:{id:userId},select:{email:true,emailVerifiedAt:true}});
@@ -126,7 +133,7 @@ export async function acceptMerchantInvitation(userId:string,raw:unknown) {
 }
 
 export async function revokeMerchantInvitation(ownerId:string,merchantId:string,inviteId:string) {
- return prisma.$transaction(async tx=>{
+ return serializable(async tx=>{
   const owner=await tx.merchantMember.findUnique({where:{merchantId_userId:{merchantId,userId:ownerId}}});
   if(!owner?.active||owner.role!=='owner')throw forbidden();
   const result=await tx.merchantStaffInvitation.updateMany({where:{id:inviteId,merchantId,acceptedAt:null,revokedAt:null},data:{revokedAt:new Date()}});
@@ -138,7 +145,7 @@ export async function revokeMerchantInvitation(ownerId:string,merchantId:string,
 
 export async function listMerchantsForAdmin(adminId:string,raw:unknown) {
  const input=z.object({status:z.enum(['pending','verified','suspended']).optional(),page:z.coerce.number().int().min(1).max(10000).default(1)}).strict().parse(raw);
- return prisma.$transaction(async tx=>{
+ return serializable(async tx=>{
   const admin=await tx.userRole.findUnique({where:{userId:adminId}});
   if(admin?.role!=='admin')throw forbidden();
   return tx.merchant.findMany({where:{status:input.status},skip:(input.page-1)*50,take:50,orderBy:[{createdAt:'desc'},{id:'asc'}],include:{_count:{select:{branches:true,members:true}}}});
