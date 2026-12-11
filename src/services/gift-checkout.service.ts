@@ -22,7 +22,9 @@ export async function completeCoveredCheckout(userId: string, raw: unknown) {
   const input = inputSchema.parse(raw);
   const id = 'giftcheckout_' + createHash('sha256').update(JSON.stringify([userId, input.requestKey])).digest('hex');
   const fingerprint = createHash('sha256').update(JSON.stringify(input)).digest('hex');
-  return prisma.$transaction(async tx => {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      return await prisma.$transaction(async tx => {
     const existing = await tx.payment.findUnique({ where: { id } });
     if (existing) {
       const meta = existing.metadataJson as { fingerprint?: string } | null;
@@ -49,5 +51,17 @@ export async function completeCoveredCheckout(userId: string, raw: unknown) {
     const ids = tickets.map(t => t.id);
     await tx.payment.update({ where: { id }, data: { status: 'completed', ticketIdsJson: ids } });
     return { paymentId: id, tickets: ids };
-  }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+      }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+    } catch (error) {
+      if (!(error instanceof Prisma.PrismaClientKnownRequestError) || !['P2034', 'P2002'].includes(error.code)) throw error;
+      const existing = await prisma.payment.findUnique({ where: { id } });
+      if (existing) {
+        const meta = existing.metadataJson as { fingerprint?: string } | null;
+        if (existing.userId === userId && existing.status === 'completed' && meta?.fingerprint === fingerprint) return { paymentId: id, tickets: existing.ticketIdsJson };
+        throw unavailable();
+      }
+      if (error.code !== 'P2034' || attempt === 2) throw unavailable();
+    }
+  }
+  throw unavailable();
 }
