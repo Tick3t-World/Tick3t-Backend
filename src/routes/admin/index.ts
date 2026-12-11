@@ -1,3 +1,4 @@
+import { getPlatformRetailReconciliation } from '../../services/merchant-settlement.service';
 import { configureMerchantFee } from '../../services/merchant-fee.service';
 import { FastifyInstance } from 'fastify';
 import { z } from 'zod';
@@ -13,6 +14,7 @@ export default async function adminRoutes(fastify: FastifyInstance) {
     if (!reply.sent) await requireRole('admin')(request, reply);
   });
 
+  fastify.get('/retail/reconciliation',async (request,reply)=>{reply.header('Cache-Control','private, no-store');return getPlatformRetailReconciliation(request.user!.sub);});
   fastify.get('/merchants', async request => listMerchantsForAdmin(request.user!.sub, request.query));
   fastify.get('/merchants/:id/history', async (request,reply) => {
     reply.header('Cache-Control','private, no-store');
