@@ -272,5 +272,18 @@ export async function confirmGiftFunding(paymentId: string, evidence: unknown) {
   }
   // Retrying verified evidence also repairs a crash between confirmation and issuance.
   const gift = await issueVerifiedGift(payment.id);
+  // Funding success is independent of notification availability.
+  // Repeated trusted confirmations can retry queue submission.
+  try {
+    const card = await prisma.giftCard.findUniqueOrThrow({ where: { id: gift.id } });
+    if (!card.ownerId && !card.revokedAt && (!card.expiresAt || card.expiresAt > new Date())) {
+      const { giftReceivedTemplate } = await import('../lib/email');
+      const { dispatchGiftNotification } = await import('../lib/queue');
+      await dispatchGiftNotification(card.id, { to: card.recipientEmail, ...giftReceivedTemplate({ currency: card.currency, amountMinor: card.originalMinor, message: card.message }) });
+    }
+  } catch {
+    // Purchaser resend and verified recipient recovery remain available.
+    console.warn('Initial gift notification submission failed', gift.id);
+  }
   return { giftId: gift.id, status: 'issued' };
 }
