@@ -1,3 +1,4 @@
+import { uploadMerchantArtwork, listMerchantArtwork } from '../../services/merchant-artwork.service';
 import { createMerchantProduct, listMerchantProducts, changeMerchantProductStatus, editMerchantProduct, duplicateMerchantProduct } from '../../services/merchant-products.service';
 import { FastifyInstance } from 'fastify';
 import { z } from 'zod';
@@ -29,6 +30,15 @@ export default async function merchantRoutes(app: FastifyInstance) {
   return revokeMerchantStaff(request.user!.sub, merchantId, memberId);
  });
  app.get('/:merchantId/staff', async request => listMerchantStaff(request.user!.sub, params.parse(request.params).merchantId));
+ app.get('/:merchantId/artwork',async request=>({artwork:await listMerchantArtwork(request.user!.sub,params.parse(request.params).merchantId)}));
+ app.post('/:merchantId/artwork',{config:{rateLimit:{max:10,timeWindow:'1 hour'}}},async (request,reply)=>{
+  const {merchantId}=params.parse(request.params);
+  const file=await request.file({limits:{fileSize:2*1024*1024,files:1,parts:1}});
+  if(!file)return reply.code(400).send({error:'Image required'});
+  const bytes=await file.toBuffer();
+  if(file.file.truncated)return reply.code(413).send({error:'Image exceeds 2 MB'});
+  return reply.code(201).send(await uploadMerchantArtwork(request.user!.sub,merchantId,bytes));
+ });
  const productParams=z.object({merchantId:id,productId:id}).strict();
  app.get('/:merchantId/products',async request=>({products:await listMerchantProducts(request.user!.sub,params.parse(request.params).merchantId)}));
  app.post('/:merchantId/products',{config:{rateLimit:{max:30,timeWindow:'1 hour'}}},async (request,reply)=>reply.code(201).send(await createMerchantProduct(request.user!.sub,params.parse(request.params).merchantId,request.body)));
