@@ -3,7 +3,7 @@ on:
   pull_request:
     branches: [main]
   push:
-    branches: [feature/gift-cards-api]
+    branches: [feature/gift-cards-api, feature/merchant-gifting]
 permissions:
   contents: read
 jobs:
@@ -52,3 +52,12 @@ jobs:
           psql -h localhost -U postgres -d tick3t_test -v ON_ERROR_STOP=1 -f prisma/migrations/20261211100000_gift_notification_status/migration.sql
           npm test
 
+      - name: Verify merchant migrations in disposable database
+        env:
+          PGPASSWORD: postgres
+        run: |
+          psql -h localhost -U postgres -d tick3t_test -v ON_ERROR_STOP=1 -c 'DROP TABLE "merchant_status_audits", "merchant_staff_invitations", "merchant_branch_assignments", "merchant_branches", "merchant_members", "merchants"; DROP TYPE "MerchantStatus", "MerchantMemberRole";'
+          for migration in prisma/migrations/2026121113*_merchant_*/migration.sql; do
+            psql -h localhost -U postgres -d tick3t_test -v ON_ERROR_STOP=1 -f "$migration"
+          done
+          npm test
