@@ -1,23 +1,30 @@
-import {randomBytes} from 'node:crypto';
+import {randomBytes,createHash} from 'node:crypto';
+import {Prisma} from '@prisma/client';
 import prisma from '../lib/prisma';
 import {prepareMultiStoreFunding} from './multi-store-gift.service';
 
-export async function prepareGiftCheckoutRecord(userId:string,raw:unknown){
+export async function prepareGiftCheckoutRecord(userId:string,raw:unknown,key:string){
  if(process.env.NODE_ENV!=='test'||process.env.GIFT_FUNDING_TEST_ENABLED!=='true'||process.env.GIFT_PAYNOW_TEST_CURRENCY!=='USD')throw Object.assign(new Error('Gift funding unavailable'),{statusCode:503});
+ if(!/^[a-zA-Z0-9_-]{16,128}$/.test(key))throw Object.assign(new Error('Invalid checkout key'),{statusCode:400});
  const prepared=await prepareMultiStoreFunding(userId,raw);
- return prisma.$transaction(async tx=>{
+ const fingerprint=createHash('sha256').update(JSON.stringify(prepared)).digest('hex');
+ const recover=async()=>{const existing=await prisma.giftCheckoutKey.findUnique({where:{userId_key:{userId,key}},include:{payment:true}});if(!existing)return null;if(existing.fingerprint!==fingerprint)throw Object.assign(new Error('Checkout key already used for different details'),{statusCode:409});return {paymentId:existing.paymentId,reference:existing.payment.providerReference!,amountMinor:prepared.amountMinor,currency:prepared.currency,reused:true};};
+ const existing=await recover();if(existing)return existing;
+ try{return await prisma.$transaction(async tx=>{
   const payment=await tx.payment.create({data:{userId,amount:(prepared.amountMinor/100).toFixed(2),currency:prepared.currency,paymentMethod:'paynow_zw',status:'pending',metadataJson:prepared.metadata}});
   const reference='T3-'+randomBytes(12).toString('hex')+'-'+payment.id;
   await tx.payment.update({where:{id:payment.id},data:{providerReference:reference}});
-  return {paymentId:payment.id,reference,amountMinor:prepared.amountMinor,currency:prepared.currency};
- },{isolationLevel:'Serializable'});
+  await tx.giftCheckoutKey.create({data:{userId,key,fingerprint,paymentId:payment.id}});
+  return {paymentId:payment.id,reference,amountMinor:prepared.amountMinor,currency:prepared.currency,reused:false};
+ },{isolationLevel:'Serializable'});}catch(error){if(error instanceof Prisma.PrismaClientKnownRequestError&&['P2002','P2034'].includes(error.code)){const prior=await recover();if(prior)return prior;}throw error;}
 }
 
 
 // Injected sandbox transport only: never calls a live gateway from this service.
 type SandboxCheckout = (input:{reference:string;amountMinor:number;currency:string})=>Promise<{redirectUrl:string;reference:string}>;
-export async function initiateSandboxGiftCheckout(userId:string,raw:unknown,transport:SandboxCheckout){
- const record=await prepareGiftCheckoutRecord(userId,raw);
+export async function initiateSandboxGiftCheckout(userId:string,raw:unknown,key:string,transport:SandboxCheckout){
+ const record=await prepareGiftCheckoutRecord(userId,raw,key);
+ if(record.reused)throw Object.assign(new Error('Checkout already prepared; reconcile existing payment before retrying provider'),{statusCode:409});
  const result=await transport({reference:record.reference,amountMinor:record.amountMinor,currency:record.currency});
  if(result.reference!==record.reference)throw new Error('Checkout reference mismatch');
  const url=new URL(result.redirectUrl);
