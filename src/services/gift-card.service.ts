@@ -11,9 +11,9 @@ export async function getGiftWallet(userId: string) {
       select: { id: true, currency: true, originalMinor: true, balanceMinor: true, scope: true, organizerId: true, eventId: true, design: true, message: true, createdAt: true, expiresAt: true, revokedAt: true,
         entries: { orderBy: { createdAt: 'desc' }, take: 50, select: { id: true, deltaMinor: true, kind: true, createdAt: true } } } }),
     prisma.giftCard.findMany({ where: { purchaserId: userId }, orderBy: { createdAt: 'desc' }, take: 100,
-      select: { id: true, recipientEmail: true, currency: true, originalMinor: true, scope: true, design: true, createdAt: true, expiresAt: true, revokedAt: true } }),
+      select: { id: true, recipientEmail: true, ownerId: true, currency: true, originalMinor: true, scope: true, design: true, createdAt: true, expiresAt: true, revokedAt: true } }),
   ]);
-  return { received, sent };
+  return { received, sent: sent.map(({ ownerId, ...gift }) => ({ ...gift, claimed: ownerId !== null })) };
 }
 
 export async function claimGiftCard(userId: string, code: string) {
