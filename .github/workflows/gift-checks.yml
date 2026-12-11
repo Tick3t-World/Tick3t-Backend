@@ -46,7 +46,7 @@ jobs:
         env:
           PGPASSWORD: postgres
         run: |
-          psql -h localhost -U postgres -d tick3t_test -v ON_ERROR_STOP=1 -c 'DROP TABLE "voucher_redemptions", "promotional_vouchers", "gift_card_entries", "gift_cards";'
+          psql -h localhost -U postgres -d tick3t_test -v ON_ERROR_STOP=1 -c 'DROP TABLE "gift_merchant_restrictions", "voucher_redemptions", "promotional_vouchers", "gift_card_entries", "gift_cards";'
           psql -h localhost -U postgres -d tick3t_test -v ON_ERROR_STOP=1 -f prisma/migrations/20261211050000_gift_card_ledger/migration.sql
           psql -h localhost -U postgres -d tick3t_test -v ON_ERROR_STOP=1 -f prisma/migrations/20261211060000_promotional_vouchers/migration.sql
           psql -h localhost -U postgres -d tick3t_test -v ON_ERROR_STOP=1 -f prisma/migrations/20261211100000_gift_notification_status/migration.sql
@@ -56,8 +56,9 @@ jobs:
         env:
           PGPASSWORD: postgres
         run: |
-          psql -h localhost -U postgres -d tick3t_test -v ON_ERROR_STOP=1 -c 'DROP TABLE "merchant_artwork", "merchant_gift_products", "merchant_status_audits", "merchant_staff_invitations", "merchant_branch_assignments", "merchant_branches", "merchant_members", "merchants"; DROP TYPE "MerchantGiftProductKind", "MerchantGiftProductStatus", "MerchantStatus", "MerchantMemberRole";'
+          psql -h localhost -U postgres -d tick3t_test -v ON_ERROR_STOP=1 -c 'DROP TABLE "gift_merchant_restrictions", "merchant_artwork", "merchant_gift_products", "merchant_status_audits", "merchant_staff_invitations", "merchant_branch_assignments", "merchant_branches", "merchant_members", "merchants"; DROP TYPE "MerchantGiftProductKind", "MerchantGiftProductStatus", "MerchantStatus", "MerchantMemberRole";'
           for migration in prisma/migrations/2026121113*_merchant_*/migration.sql; do
             psql -h localhost -U postgres -d tick3t_test -v ON_ERROR_STOP=1 -f "$migration"
           done
+          psql -h localhost -U postgres -d tick3t_test -v ON_ERROR_STOP=1 -f prisma/migrations/20261211140000_gift_merchant_restrictions/migration.sql
           npm test
