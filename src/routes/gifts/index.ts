@@ -1,4 +1,4 @@
-import {prepareGiftCheckoutRecord,getRetailCheckoutStatus,listRetailCheckoutHistory} from '../../services/gift-checkout-initiation.service';
+import {prepareGiftCheckoutRecord,getRetailCheckoutStatus,listRetailCheckoutHistory,recoverRetailCheckout} from '../../services/gift-checkout-initiation.service';
 import {createRetailVoucherToken} from '../../services/retail-voucher-token.service';
 import {requestVoucherRedemption,approveVoucherRequest,declineVoucherRequest,listPendingVoucherRequests,getVoucherRequestStatus} from '../../services/retail-voucher-redemption.service';
 import {claimPaidRetailVoucher,listRetailVoucherWallet} from '../../services/retail-voucher.service';
@@ -54,6 +54,7 @@ export default async function giftRoutes(app: FastifyInstance) {
   app.post('/retail-vouchers/requests/:id/decline',{config:{rateLimit:{max:10,timeWindow:'1 minute'}}},async request=>declineVoucherRequest(request.user!.sub,voucherIdParams.parse(request.params).id));
   app.get('/retail-vouchers/wallet',{config:{rateLimit:{max:30,timeWindow:'1 minute'}}},async request=>listRetailVoucherWallet(request.user!.sub));
   app.post('/retail-vouchers/received/:id/claim',{config:{rateLimit:{max:10,timeWindow:'1 minute'}}},async request=>claimPaidRetailVoucher(request.user!.sub,z.object({id:z.string().min(1).max(128)}).strict().parse(request.params).id));
+  app.post('/retail-checkout/recover',{config:{rateLimit:{max:10,timeWindow:'1 minute'}}},async request=>recoverRetailCheckout(request.user!.sub,z.object({key:z.string().min(16).max(128)}).strict().parse(request.body).key));
   app.get('/retail-checkout/history',{config:{rateLimit:{max:30,timeWindow:'1 minute'}}},async request=>listRetailCheckoutHistory(request.user!.sub,z.object({page:z.coerce.number().int().min(1).max(10000).default(1)}).strict().parse(request.query).page));
   app.get('/retail-checkout/:id/status',{config:{rateLimit:{max:30,timeWindow:'1 minute'}}},async request=>getRetailCheckoutStatus(request.user!.sub,z.object({id:z.string().min(1).max(128)}).strict().parse(request.params).id));
   app.get('/retail-checkout/availability',async ()=>({preparationAvailable:process.env.NODE_ENV==='test'&&process.env.GIFT_FUNDING_TEST_ENABLED==='true'&&process.env.GIFT_PAYNOW_TEST_CURRENCY==='USD',checkoutAvailable:false}));
