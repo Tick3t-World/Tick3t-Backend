@@ -1,3 +1,4 @@
+import { createHash, randomBytes } from 'node:crypto';
 import { z } from 'zod';
 import prisma from '../lib/prisma';
 
@@ -75,6 +76,53 @@ export async function revokeMerchantStaff(ownerId:string,merchantId:string,membe
   const result=await tx.merchantMember.updateMany({where:{id:memberId,merchantId,role:{not:'owner'}},data:{active:false}});
   if(result.count!==1)throw forbidden();
   await tx.merchantBranchAssignment.deleteMany({where:{memberId,merchantId}});
+  return {status:'revoked'};
+ },{isolationLevel:'Serializable'});
+}
+
+
+export async function inviteMerchantStaff(ownerId:string,merchantId:string,raw:unknown) {
+ const data=z.object({email:z.string().trim().email().max(254),role:z.enum(['manager','cashier']),branchIds:z.array(z.string().min(1).max(128)).min(1).max(100)}).strict().parse(raw);
+ const email=data.email.toLowerCase(),branchIds=[...new Set(data.branchIds)];
+ const token=randomBytes(32).toString('hex');
+ const invite=await prisma.$transaction(async tx=>{
+  const owner=await tx.merchantMember.findUnique({where:{merchantId_userId:{merchantId,userId:ownerId}},include:{merchant:true,user:true}});
+  if(!owner?.active||owner.role!=='owner'||owner.merchant.status==='suspended'||owner.user.email.toLowerCase()===email)throw forbidden();
+  if(await tx.merchantBranch.count({where:{merchantId,id:{in:branchIds},active:true}})!==branchIds.length)throw forbidden();
+  await tx.merchantStaffInvitation.updateMany({where:{merchantId,email,acceptedAt:null,revokedAt:null},data:{revokedAt:new Date()}});
+  return tx.merchantStaffInvitation.create({data:{merchantId,invitedBy:ownerId,email,role:data.role,branchIds,tokenHash:createHash('sha256').update(token).digest('hex'),expiresAt:new Date(Date.now()+48*3600000)},select:{id:true,expiresAt:true}});
+ },{isolationLevel:'Serializable'});
+ return {...invite,token};
+}
+
+export async function acceptMerchantInvitation(userId:string,raw:unknown) {
+ const token=z.string().regex(/^[a-f0-9]{64}$/).parse(raw);
+ return prisma.$transaction(async tx=>{
+  const now=new Date();
+  const invite=await tx.merchantStaffInvitation.findUnique({where:{tokenHash:createHash('sha256').update(token).digest('hex')},include:{merchant:true}});
+  const user=await tx.user.findUnique({where:{id:userId},select:{email:true,emailVerifiedAt:true}});
+  if(!invite||!user?.emailVerifiedAt||user.email.toLowerCase()!==invite.email||invite.acceptedAt||invite.revokedAt||invite.expiresAt<=now||invite.role==='owner'||invite.merchant.status==='suspended')throw forbidden();
+  const merchantId=invite.merchantId;
+  const owner=await tx.merchantMember.findUnique({where:{merchantId_userId:{merchantId,userId:invite.invitedBy}}});
+  if(!owner?.active||owner.role!=='owner')throw forbidden();
+  if(await tx.merchantBranch.count({where:{merchantId,id:{in:invite.branchIds},active:true}})!==invite.branchIds.length)throw forbidden();
+  const existing=await tx.merchantMember.findUnique({where:{merchantId_userId:{merchantId,userId}}});
+  if(existing?.role==='owner')throw forbidden();
+  const consumed=await tx.merchantStaffInvitation.updateMany({where:{id:invite.id,acceptedAt:null,revokedAt:null,expiresAt:{gt:now}},data:{acceptedAt:now}});
+  if(consumed.count!==1)throw forbidden();
+  const member=await tx.merchantMember.upsert({where:{merchantId_userId:{merchantId,userId}},create:{merchantId,userId,role:invite.role},update:{role:invite.role,active:true}});
+  await tx.merchantBranchAssignment.deleteMany({where:{memberId:member.id,merchantId}});
+  await tx.merchantBranchAssignment.createMany({data:invite.branchIds.map(branchId=>({memberId:member.id,branchId,merchantId}))});
+  return {merchantId,role:member.role,status:'accepted'};
+ },{isolationLevel:'Serializable'});
+}
+
+export async function revokeMerchantInvitation(ownerId:string,merchantId:string,inviteId:string) {
+ return prisma.$transaction(async tx=>{
+  const owner=await tx.merchantMember.findUnique({where:{merchantId_userId:{merchantId,userId:ownerId}}});
+  if(!owner?.active||owner.role!=='owner')throw forbidden();
+  const result=await tx.merchantStaffInvitation.updateMany({where:{id:inviteId,merchantId,acceptedAt:null,revokedAt:null},data:{revokedAt:new Date()}});
+  if(result.count!==1)throw forbidden();
   return {status:'revoked'};
  },{isolationLevel:'Serializable'});
 }
