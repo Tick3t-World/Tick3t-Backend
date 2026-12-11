@@ -31,6 +31,10 @@ test('payout reservations cannot overcommit earnings and settlement requires ind
  await assert.rejects(confirmSandboxRetailPayout(evidence));
  await reviewRetailPayout(admin,payout.id,{decision:'approved'});
  await assert.rejects(confirmSandboxRetailPayout({...evidence,amountMinor:701}));
+ await prisma.payment.update({where:{id:payment.id},data:{status:'refunded'}});
+ assert.equal((await getRetailPayoutBalance(owner,m.id)).availableMinor,-700);
+ await assert.rejects(confirmSandboxRetailPayout(evidence));
+ await prisma.payment.update({where:{id:payment.id},data:{status:'completed'}});
  await confirmSandboxRetailPayout(evidence);await confirmSandboxRetailPayout(evidence);
  assert.equal((await getRetailPayoutBalance(owner,m.id)).availableMinor,200);
  }finally{
