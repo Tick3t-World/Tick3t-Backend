@@ -216,6 +216,8 @@ model User {
   giftsPurchased GiftCard[] @relation("GiftPurchaser")
   giftsOwned GiftCard[] @relation("GiftOwner")
 
+  voucherRedemptions VoucherRedemption[]
+
   @@map("users")
 }
 
@@ -263,6 +265,8 @@ model OrganizerProfile {
   events Event[]
 
   giftCards GiftCard[]
+
+  promotionalVouchers PromotionalVoucher[]
 
   @@map("organizer_profiles")
 }
@@ -327,6 +331,8 @@ model Event {
   waitlist        WaitlistEntry[]
 
   giftCards GiftCard[]
+
+  promotionalVouchers PromotionalVoucher[]
 
   @@index([organizerId])
   @@index([status])
@@ -481,6 +487,8 @@ model Payment {
   recipient User? @relation("PaymentRecipient", fields: [recipientId], references: [id])
 
   giftCard GiftCard?
+
+  voucherRedemption VoucherRedemption?
 
   @@index([userId])
   @@index([status])
@@ -777,6 +785,9 @@ model PromotionalVoucher {
   disabledAt DateTime?
   createdAt DateTime @default(now())
   redemptions VoucherRedemption[]
+  organizer OrganizerProfile? @relation(fields: [organizerId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  event Event? @relation(fields: [eventId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+
   @@map("promotional_vouchers")
 }
 
@@ -788,6 +799,9 @@ model VoucherRedemption {
   discountMinor Int
   createdAt DateTime @default(now())
   voucher PromotionalVoucher @relation(fields: [voucherId], references: [id], onDelete: Restrict)
+  user User @relation(fields: [userId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  payment Payment @relation(fields: [paymentId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+
   @@unique([voucherId, userId])
   @@map("voucher_redemptions")
 }
