@@ -54,7 +54,7 @@ export async function issueVerifiedGift(paymentId: string) {
     const meta = giftMetadata.parse(payment.metadataJson);
     if (payment.currency !== 'USD') throw new Error('Unsupported gift currency');
     const minor = Number(payment.amount.mul(100).toString());
-    if (!Number.isSafeInteger(minor) || minor <= 0 || minor > 2147483647) throw new Error('Invalid gift value');
+    if (!Number.isSafeInteger(minor) || minor < 100 || minor > 100000) throw new Error('Invalid gift value');
     const existing = await tx.giftCard.findUnique({ where: { paymentId } });
     if (existing) return { id: existing.id, code: null };
     if (meta.scope === 'event') {
