@@ -191,3 +191,36 @@ export async function previewGiftSpend(userId: string, input: unknown) {
   const appliedMinor = Math.min(card.balanceMinor, subtotalMinor);
   return { currency: card.currency, subtotalMinor, appliedMinor, remainingDueMinor: subtotalMinor - appliedMinor, projectedBalanceMinor: card.balanceMinor - appliedMinor, previewOnly: true };
 }
+
+
+// Internal primitive only: caller must derive the amount from authoritative checkout
+// pricing and commit ticket issuance in the same transaction.
+export async function debitGiftInTransaction(tx: Prisma.TransactionClient, input: {
+  giftId: string; userId: string; paymentId: string; eventId: string;
+  organizerId: string; currency: string; amountMinor: number;
+}) {
+  if (!Number.isSafeInteger(input.amountMinor) || input.amountMinor <= 0 || input.amountMinor > 2147483647) throw unavailable();
+  const now = new Date();
+  const payment = await tx.payment.findFirst({ where: { id: input.paymentId, userId: input.userId, eventId: input.eventId, currency: input.currency, status: 'processing' } });
+  if (!payment) throw unavailable();
+  const operationKey = 'spend:' + input.paymentId;
+  const prior = await tx.giftCardEntry.findUnique({ where: { operationKey } });
+  if (prior) {
+    if (prior.giftCardId !== input.giftId || prior.deltaMinor !== -input.amountMinor) throw unavailable();
+    return prior;
+  }
+  const updated = await tx.giftCard.updateMany({
+    where: { id: input.giftId, ownerId: input.userId, currency: input.currency, revokedAt: null,
+      balanceMinor: { gte: input.amountMinor },
+      AND: [
+        { OR: [{ expiresAt: null }, { expiresAt: { gt: now } }] },
+        { OR: [{ scope: 'universal', organizerId: null, eventId: null },
+          { scope: 'organizer', organizerId: input.organizerId, eventId: null },
+          { scope: 'event', organizerId: input.organizerId, eventId: input.eventId }] },
+      ],
+    },
+    data: { balanceMinor: { decrement: input.amountMinor } },
+  });
+  if (updated.count !== 1) throw unavailable();
+  return tx.giftCardEntry.create({ data: { giftCardId: input.giftId, operationKey, deltaMinor: -input.amountMinor, kind: 'spend' } });
+}
