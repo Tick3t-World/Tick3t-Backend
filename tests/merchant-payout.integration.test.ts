@@ -1,3 +1,4 @@
+import {verifySandboxPayoutDestination} from '../src/services/merchant-payout-destination.service';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
@@ -21,16 +22,21 @@ test('payout reservations cannot overcommit earnings and settlement requires ind
  await prisma.retailVoucherUse.create({data:{voucherId:voucher.id,presentationId:randomUUID(),merchantId:m.id,branchId:branch.id,cashierId:owner,customerId:customer,grossMinor:1000,feeMinor:100,netMinor:900,currency:'USD'}});
  const a={amountMinor:700,requestKey:randomUUID()},b={amountMinor:700,requestKey:randomUUID()};
  await assert.rejects(requestRetailPayout(customer,m.id,a));
+ await assert.rejects(requestRetailPayout(owner,m.id,a));
+ const providerAccountRef='sandbox_'+randomUUID();
+ await assert.rejects(verifySandboxPayoutDestination(owner,{merchantId:m.id,provider:'sandbox',providerAccountRef,status:'verified'}));
+ await verifySandboxPayoutDestination(admin,{merchantId:m.id,provider:'sandbox',providerAccountRef,status:'verified'});
  const results=await Promise.allSettled([requestRetailPayout(owner,m.id,a),requestRetailPayout(owner,m.id,b)]);
  assert.equal(results.filter(r=>r.status==='fulfilled').length,1);
  const payout=await prisma.merchantRetailPayout.findFirstOrThrow({where:{merchantId:m.id}});
  assert.equal((await getRetailPayoutBalance(owner,m.id)).availableMinor,200);
  assert.equal((await requestRetailPayout(owner,m.id,{amountMinor:700,requestKey:payout.requestKey})).id,payout.id);
  await assert.rejects(reviewRetailPayout(owner,payout.id,{decision:'approved'}));
- const evidence={payoutId:payout.id,merchantId:m.id,reference:randomUUID(),amountMinor:700,currency:'USD',status:'settled'};
+ const evidence={payoutId:payout.id,merchantId:m.id,reference:randomUUID(),providerAccountRef,amountMinor:700,currency:'USD',status:'settled'};
  await assert.rejects(confirmSandboxRetailPayout(evidence));
  await reviewRetailPayout(admin,payout.id,{decision:'approved'});
  await assert.rejects(confirmSandboxRetailPayout({...evidence,amountMinor:701}));
+ await assert.rejects(confirmSandboxRetailPayout({...evidence,providerAccountRef:'wrong'}));
  await prisma.payment.update({where:{id:payment.id},data:{status:'refunded'}});
  assert.equal((await getRetailPayoutBalance(owner,m.id)).availableMinor,-700);
  await assert.rejects(confirmSandboxRetailPayout(evidence));
@@ -38,7 +44,7 @@ test('payout reservations cannot overcommit earnings and settlement requires ind
  await confirmSandboxRetailPayout(evidence);await confirmSandboxRetailPayout(evidence);
  assert.equal((await getRetailPayoutBalance(owner,m.id)).availableMinor,200);
  }finally{
- if(merchantId){await prisma.merchantRetailPayout.deleteMany({where:{merchantId}});await prisma.retailVoucherUse.deleteMany({where:{merchantId}});}
+ if(merchantId){await prisma.merchantRetailPayoutDestination.deleteMany({where:{merchantId}});await prisma.merchantRetailPayout.deleteMany({where:{merchantId}});await prisma.retailVoucherUse.deleteMany({where:{merchantId}});}
  if(productId){await prisma.retailVoucherEntitlement.deleteMany({where:{productId}});await prisma.merchantGiftProduct.delete({where:{id:productId}});}
  if(paymentId)await prisma.payment.delete({where:{id:paymentId}});
  if(merchantId){await prisma.merchantBranch.deleteMany({where:{merchantId}});await prisma.merchantMember.deleteMany({where:{merchantId}});await prisma.merchant.delete({where:{id:merchantId}});}
