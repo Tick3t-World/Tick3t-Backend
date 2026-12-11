@@ -12,3 +12,15 @@ export async function prepareGiftCheckoutRecord(userId:string,raw:unknown){
   return {paymentId:payment.id,reference,amountMinor:prepared.amountMinor,currency:prepared.currency};
  },{isolationLevel:'Serializable'});
 }
+
+
+// Injected sandbox transport only: never calls a live gateway from this service.
+type SandboxCheckout = (input:{reference:string;amountMinor:number;currency:string})=>Promise<{redirectUrl:string;reference:string}>;
+export async function initiateSandboxGiftCheckout(userId:string,raw:unknown,transport:SandboxCheckout){
+ const record=await prepareGiftCheckoutRecord(userId,raw);
+ const result=await transport({reference:record.reference,amountMinor:record.amountMinor,currency:record.currency});
+ if(result.reference!==record.reference)throw new Error('Checkout reference mismatch');
+ const url=new URL(result.redirectUrl);
+ if(url.protocol!=='https:'||url.username||url.password)throw new Error('Invalid checkout URL');
+ return {paymentId:record.paymentId,amountMinor:record.amountMinor,currency:record.currency,redirectUrl:url.toString(),status:'pending'};
+}
