@@ -146,12 +146,13 @@ export async function listMerchantsForAdmin(adminId:string,raw:unknown) {
 }
 
 export async function changeMerchantStatus(adminId:string,merchantId:string,raw:unknown) {
- const input=z.object({status:z.enum(['verified','suspended','pending']),expectedStatus:z.enum(['verified','suspended','pending'])}).strict().parse(raw);
+ const input=z.object({status:z.enum(['verified','suspended','pending']),expectedStatus:z.enum(['verified','suspended','pending']),reason:z.string().trim().min(10).max(1000)}).strict().parse(raw);
  return prisma.$transaction(async tx=>{
   const admin=await tx.userRole.findUnique({where:{userId:adminId}});
   if(admin?.role!=='admin')throw forbidden();
   const changed=await tx.merchant.updateMany({where:{id:merchantId,status:input.expectedStatus},data:{status:input.status}});
   if(changed.count!==1)throw Object.assign(new Error('Merchant status changed or unavailable'),{statusCode:409});
+  await tx.merchantStatusAudit.create({data:{merchantId,actorId:adminId,previousStatus:input.expectedStatus,newStatus:input.status,reason:input.reason}});
   if(input.status==='suspended')await tx.merchantStaffInvitation.updateMany({where:{merchantId,acceptedAt:null,revokedAt:null},data:{revokedAt:new Date()}});
   return {id:merchantId,status:input.status};
  },{isolationLevel:'Serializable'});
