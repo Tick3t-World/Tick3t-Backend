@@ -18,6 +18,7 @@ import marketplaceRoutes from './routes/marketplace';
 import paymentRoutes from './routes/payments';
 import tonRoutes from './routes/ton';
 import vouchRoutes from './routes/vouch';
+import offlineRoutes from './routes/vouch/offline';
 import developerRoutes from './routes/developer';
 import adminRoutes from './routes/admin';
 import accountRoutes from './routes/account';
@@ -146,6 +147,10 @@ export async function buildApp() {
   await app.register(paymentRoutes, { prefix: '/payments' });
   await app.register(tonRoutes, { prefix: '/ton' });
   await app.register(vouchRoutes, { prefix: '/vouch' });
+  // Explicit opt-in; absent or false keeps all offline endpoints unmounted.
+  if (process.env.VOUCH_OFFLINE_ENABLED === 'true') {
+    await app.register(offlineRoutes, { prefix: '/vouch/offline' });
+  }
   await app.register(developerRoutes, { prefix: '/developer' });
   await app.register(adminRoutes, { prefix: '/admin' });
   await app.register(accountRoutes, { prefix: '/account' });
