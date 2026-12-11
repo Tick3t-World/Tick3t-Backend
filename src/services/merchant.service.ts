@@ -167,3 +167,15 @@ export async function requireMerchantBranchAccess(tx: import('@prisma/client').P
  if(!branch)throw forbidden();
  return {memberId:member.id,role:member.role,merchantId,branchId};
 }
+
+
+export async function listMerchantStatusHistory(adminId:string,merchantId:string,raw:unknown) {
+ const {page}=z.object({page:z.coerce.number().int().min(1).max(10000).default(1)}).strict().parse(raw);
+ return prisma.$transaction(async tx=>{
+  const admin=await tx.userRole.findUnique({where:{userId:adminId}});
+  if(admin?.role!=='admin')throw forbidden();
+  const merchant=await tx.merchant.findUnique({where:{id:merchantId},select:{id:true}});
+  if(!merchant)throw Object.assign(new Error('Merchant not found'),{statusCode:404});
+  return tx.merchantStatusAudit.findMany({where:{merchantId},orderBy:[{createdAt:'desc'},{id:'desc'}],skip:(page-1)*50,take:50});
+ },{isolationLevel:'RepeatableRead'});
+}
