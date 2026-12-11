@@ -61,3 +61,29 @@ export async function claimPromotionalRetailVoucher(userId:string,productId:stri
  return {id:voucher.id,status:'claimed'};
  },{isolationLevel:'Serializable'});
 }
+
+
+export async function claimPaidRetailVoucher(userId:string,id:string){
+ return prisma.$transaction(async tx=>{
+ const user=await tx.user.findUnique({where:{id:userId},select:{email:true,emailVerifiedAt:true}});
+ if(!user?.emailVerifiedAt)throw Object.assign(new Error('Verified account required'),{statusCode:403});
+ const voucher=await tx.retailVoucherEntitlement.findFirst({where:{id,kind:'paid_voucher',recipientEmail:user.email.toLowerCase(),payment:{status:'completed'},redeemedAt:null}});
+ if(!voucher|| (voucher.ownerId&&voucher.ownerId!==userId))throw Object.assign(new Error('Voucher unavailable'),{statusCode:404});
+ if(voucher.ownerId===userId)return {id,status:'claimed'};
+ const changed=await tx.retailVoucherEntitlement.updateMany({where:{id,ownerId:null,redeemedAt:null},data:{ownerId:userId}});
+ if(changed.count!==1)throw Object.assign(new Error('Voucher claim conflicted'),{statusCode:409});
+ return {id,status:'claimed'};
+ },{isolationLevel:'Serializable'});
+}
+export async function listRetailVoucherWallet(userId:string){
+ return prisma.$transaction(async tx=>{
+ const user=await tx.user.findUnique({where:{id:userId},select:{email:true,emailVerifiedAt:true}});
+ if(!user?.emailVerifiedAt)throw Object.assign(new Error('Verified account required'),{statusCode:403});
+ const select={id:true,kind:true,productSnapshot:true,createdAt:true,redeemedAt:true} as const;
+ const [owned,unclaimed]=await Promise.all([
+ tx.retailVoucherEntitlement.findMany({where:{ownerId:userId},select,orderBy:[{createdAt:'desc'},{id:'desc'}],take:100}),
+ tx.retailVoucherEntitlement.findMany({where:{ownerId:null,recipientEmail:user.email.toLowerCase(),kind:'paid_voucher',payment:{status:'completed'},redeemedAt:null},select,orderBy:[{createdAt:'desc'},{id:'desc'}],take:100})
+ ]);
+ return {owned,unclaimed,redemptionAvailable:false};
+ },{isolationLevel:'RepeatableRead'});
+}
