@@ -29,3 +29,29 @@ export async function requestRetailPayout(userId:string,merchantId:string,raw:un
  return tx.merchantRetailPayout.create({data:{merchantId,requestedBy:userId,requestKey:data.requestKey,amountMinor:data.amountMinor,currency:'USD'}});
  },{isolationLevel:'Serializable'});
 }
+
+
+export async function reviewRetailPayout(adminId:string,id:string,raw:unknown){
+ if(process.env.NODE_ENV!=='test'||process.env.RETAIL_PAYOUT_TEST_ENABLED!=='true')throw denied();
+ const {decision}=z.object({decision:z.enum(['approved','rejected'])}).strict().parse(raw);
+ return prisma.$transaction(async tx=>{
+ const admin=await tx.userRole.findUnique({where:{userId:adminId}});
+ if(admin?.role!=='admin')throw denied();
+ const payout=await tx.merchantRetailPayout.findUnique({where:{id},include:{merchant:true}});
+ if(!payout||payout.requestedBy===adminId)throw denied();
+ if(payout.status===decision)return {id,status:decision};
+ if(payout.status!=='pending'||(decision==='approved'&&payout.merchant.status!=='verified'))throw Object.assign(new Error('Payout cannot be reviewed'),{statusCode:409});
+ if(decision==='approved'){const funds=await balance(tx,payout.merchantId);if(!Number.isSafeInteger(funds.availableMinor)||funds.availableMinor<0)throw Object.assign(new Error('Settlement balance requires reconciliation'),{statusCode:409});}
+ const changed=await tx.merchantRetailPayout.updateMany({where:{id,status:'pending'},data:{status:decision,reviewedBy:adminId,reviewedAt:new Date()}});
+ if(changed.count!==1)throw Object.assign(new Error('Payout review conflicted'),{statusCode:409});
+ return {id,status:decision};
+ },{isolationLevel:'Serializable'});
+}
+export async function listMerchantRetailPayouts(userId:string,merchantId:string,raw:unknown){
+ const {page}=z.object({page:z.coerce.number().int().min(1).max(10000).default(1)}).strict().parse(raw);
+ return prisma.$transaction(async tx=>{
+ await requireOwner(tx,userId,merchantId);
+ const rows=await tx.merchantRetailPayout.findMany({where:{merchantId},select:{id:true,amountMinor:true,currency:true,status:true,createdAt:true,reviewedAt:true},orderBy:[{createdAt:'desc'},{id:'desc'}],skip:(page-1)*25,take:26});
+ return {items:rows.slice(0,25),page,hasMore:rows.length>25};
+ },{isolationLevel:'RepeatableRead'});
+}
