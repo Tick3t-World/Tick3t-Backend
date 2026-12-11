@@ -12,7 +12,7 @@ export async function getGiftWallet(userId: string) {
       select: { id: true, currency: true, originalMinor: true, balanceMinor: true, scope: true, organizerId: true, eventId: true, design: true, message: true, createdAt: true, expiresAt: true, revokedAt: true,
         entries: { orderBy: { createdAt: 'desc' }, take: 50, select: { id: true, deltaMinor: true, kind: true, createdAt: true } } } }),
     prisma.giftCard.findMany({ where: { purchaserId: userId }, orderBy: { createdAt: 'desc' }, take: 100,
-      select: { id: true, recipientEmail: true, ownerId: true, currency: true, originalMinor: true, scope: true, design: true, createdAt: true, expiresAt: true, revokedAt: true } }),
+      select: { id: true, recipientEmail: true, ownerId: true, currency: true, originalMinor: true, scope: true, design: true, createdAt: true, expiresAt: true, revokedAt: true, notificationSubmittedAt: true, notificationFailedAt: true } }),
   ]);
   return { received, sent: sent.map(({ ownerId, ...gift }) => ({ ...gift, claimed: ownerId !== null })) };
 }
@@ -280,11 +280,12 @@ export async function confirmGiftFunding(paymentId: string, evidence: unknown) {
       const { giftReceivedTemplate } = await import('../lib/email');
       const { dispatchGiftNotification } = await import('../lib/queue');
       const delivery = await dispatchGiftNotification(card.id, { to: card.recipientEmail, ...giftReceivedTemplate({ currency: card.currency, amountMinor: card.originalMinor, message: card.message }) });
-      if (!delivery.queued) console.warn('Initial gift notification queue unavailable', gift.id);
+      await prisma.giftCard.update({ where: { id: gift.id }, data: delivery.queued ? { notificationSubmittedAt: new Date(), notificationFailedAt: null } : { notificationFailedAt: new Date() } });
     }
   } catch {
     // Purchaser resend and verified recipient recovery remain available.
     console.warn('Initial gift notification submission failed', gift.id);
+    await prisma.giftCard.update({ where: { id: gift.id }, data: { notificationFailedAt: new Date() } }).catch(() => {});
   }
   return { giftId: gift.id, status: 'issued' };
 }
