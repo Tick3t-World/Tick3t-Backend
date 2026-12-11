@@ -1,3 +1,4 @@
+import { listRetailGiftProducts } from '../../services/merchant-catalogue.service';
 import { uploadMerchantArtwork, listMerchantArtwork } from '../../services/merchant-artwork.service';
 import { createMerchantProduct, listMerchantProducts, changeMerchantProductStatus, editMerchantProduct, duplicateMerchantProduct } from '../../services/merchant-products.service';
 import { FastifyInstance } from 'fastify';
@@ -7,7 +8,8 @@ import { registerMerchant, listMyMerchants, listMerchantBranches, createMerchant
 
 const params = z.object({ merchantId: z.string().min(1).max(128) }).strict();
 export default async function merchantRoutes(app: FastifyInstance) {
- app.addHook('preHandler', authenticate);
+ app.addHook('preHandler', async (request,reply)=>{if(request.routeOptions.url==='/merchants/catalogue'&&request.method==='GET')return;await authenticate(request,reply);});
+ app.get('/catalogue', {config:{rateLimit:{max:60,timeWindow:'1 minute'}}}, async request=>listRetailGiftProducts(request.query));
  app.addHook('onSend', async (_request, reply, payload) => {
   reply.header('Cache-Control', 'private, no-store');
   return payload;
