@@ -54,6 +54,13 @@ test('concurrent offline claims produce one confirmation and durable retry recei
       await assert.rejects(()=>resolveOfflineConflict(event.id,user.id,conflict.id,'denied','Second review attempt'),{statusCode:409});
       assert.equal((await prisma.offlineScanReceipt.findUniqueOrThrow({where:{id:conflict.id}})).outcome,'conflict');
       assert.equal((await prisma.ticket.findUniqueOrThrow({where:{id:ticket.id}})).status,'used');
+      const stale=await setup();
+      await prisma.ticket.update({where:{id:ticket.id},data:{status:'valid',usedAt:null,qrCodeSecret:generateQrSecret(randomUUID())}});
+      const staleReceipt=await stale();
+      assert.equal(staleReceipt.outcome,'review');
+      assert.equal((await prisma.ticket.findUniqueOrThrow({where:{id:ticket.id}})).status,'valid');
+      assert.equal(await prisma.scanLog.count({where:{eventId,result:'valid'}}),1);
+      assert.equal((await stale()).id,staleReceipt.id);
     } finally {
       await prisma.eventStaff.deleteMany({where:{eventId:event.id,userId:outsider.id}});
       await prisma.user.delete({where:{id:outsider.id}});
