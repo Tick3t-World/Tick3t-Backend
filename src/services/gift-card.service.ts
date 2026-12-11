@@ -39,8 +39,10 @@ const giftMetadata = z.object({
   recipientEmail: z.string().email().max(254),
   design: z.enum(['Signature', 'Celebrate', 'Night out']),
   message: z.string().max(240).optional(),
-  scope: z.literal('universal'),
-});
+  scope: z.enum(['universal', 'organizer', 'event']),
+  organizerId: z.string().min(1).optional(),
+  eventId: z.string().min(1).optional(),
+}).refine(m => m.scope === 'universal' ? !m.organizerId && !m.eventId : m.scope === 'organizer' ? !!m.organizerId && !m.eventId : !!m.organizerId && !!m.eventId);
 
 // Internal fulfillment only. Callers must first verify payment with the provider.
 // The code is returned only to the trusted delivery caller, never to a wallet API.
@@ -55,11 +57,15 @@ export async function issueVerifiedGift(paymentId: string) {
     if (!Number.isSafeInteger(minor) || minor <= 0 || minor > 2147483647) throw new Error('Invalid gift value');
     const existing = await tx.giftCard.findUnique({ where: { paymentId } });
     if (existing) return { id: existing.id, code: null };
+    if (meta.scope === 'event') {
+      const event = await tx.event.findUnique({ where: { id: meta.eventId! }, select: { organizerId: true } });
+      if (!event || event.organizerId !== meta.organizerId) throw new Error('Invalid gift event restriction');
+    }
     const code = randomBytes(32).toString('hex');
     const card = await tx.giftCard.create({ data: {
       paymentId, purchaserId: payment.userId, recipientEmail: meta.recipientEmail.trim().toLowerCase(),
       codeHash: createHash('sha256').update(code).digest('hex'), currency: payment.currency,
-      originalMinor: minor, balanceMinor: minor, scope: meta.scope, design: meta.design, message: meta.message,
+      originalMinor: minor, balanceMinor: minor, scope: meta.scope, organizerId: meta.organizerId, eventId: meta.eventId, design: meta.design, message: meta.message,
       entries: { create: { operationKey: 'issue:' + paymentId, deltaMinor: minor, kind: 'issue' } },
     } });
     return { id: card.id, code };
