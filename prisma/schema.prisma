@@ -954,6 +954,7 @@ model MerchantGiftProduct {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
   merchant Merchant @relation(fields: [merchantId], references: [id])
+  promotionalCampaign RetailVoucherCampaign?
   voucherEntitlements RetailVoucherEntitlement[]
   @@index([merchantId, status])
   @@index([status, kind])
@@ -1066,4 +1067,15 @@ model RetailVoucherEntitlement {
   @@index([ownerId])
   @@index([recipientEmail])
   @@map("retail_voucher_entitlements")
+}
+
+
+model RetailVoucherCampaign {
+  productId String @id
+  startsAt DateTime
+  expiresAt DateTime
+  maxClaims Int
+  claims Int @default(0)
+  product MerchantGiftProduct @relation(fields:[productId], references:[id], onDelete:Restrict)
+  @@map("retail_voucher_campaigns")
 }
