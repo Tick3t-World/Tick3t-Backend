@@ -831,6 +831,7 @@ model Merchant {
   status MerchantStatus @default(pending)
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
+  giftProducts MerchantGiftProduct[]
   statusHistory MerchantStatusAudit[]
   invitations MerchantStaffInvitation[]
   members MerchantMember[]
@@ -909,4 +910,38 @@ model MerchantStatusAudit {
   merchant Merchant @relation(fields: [merchantId], references: [id], onDelete: Restrict)
   @@index([merchantId, createdAt])
   @@map("merchant_status_audits")
+}
+
+
+enum MerchantGiftProductKind {
+  stored_value
+  paid_voucher
+  promotional_voucher
+}
+
+enum MerchantGiftProductStatus {
+  draft
+  published
+  archived
+}
+
+model MerchantGiftProduct {
+  id String @id @default(cuid())
+  merchantId String
+  kind MerchantGiftProductKind
+  status MerchantGiftProductStatus @default(draft)
+  title String
+  description String
+  terms String
+  brandColor String
+  accentColor String
+  currency String @default("USD")
+  faceValueMinor Int?
+  salePriceMinor Int?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  merchant Merchant @relation(fields: [merchantId], references: [id])
+  @@index([merchantId, status])
+  @@index([status, kind])
+  @@map("merchant_gift_products")
 }
