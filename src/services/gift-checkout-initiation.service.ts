@@ -1,13 +1,14 @@
+import {prepareBrandedGiftFunding} from './branded-gift-funding.service';
 import {randomBytes,createHash} from 'node:crypto';
 import {Prisma} from '@prisma/client';
 import prisma from '../lib/prisma';
 import {prepareMultiStoreFunding} from './multi-store-gift.service';
 
-export async function prepareGiftCheckoutRecord(userId:string,raw:unknown,key:string){
+export async function prepareGiftCheckoutRecord(userId:string,raw:unknown,key:string,kind:'multi_store'|'branded'='multi_store'){
  if(process.env.NODE_ENV!=='test'||process.env.GIFT_FUNDING_TEST_ENABLED!=='true'||process.env.GIFT_PAYNOW_TEST_CURRENCY!=='USD')throw Object.assign(new Error('Gift funding unavailable'),{statusCode:503});
  if(!/^[a-zA-Z0-9_-]{16,128}$/.test(key))throw Object.assign(new Error('Invalid checkout key'),{statusCode:400});
- const prepared=await prepareMultiStoreFunding(userId,raw);
- const fingerprint=createHash('sha256').update(JSON.stringify(prepared)).digest('hex');
+ const prepared=await (kind==='branded'?prepareBrandedGiftFunding(userId,raw):prepareMultiStoreFunding(userId,raw));
+ const fingerprint=createHash('sha256').update(JSON.stringify({kind,prepared})).digest('hex');
  const recover=async()=>{const existing=await prisma.giftCheckoutKey.findUnique({where:{userId_key:{userId,key}},include:{payment:true}});if(!existing)return null;if(existing.fingerprint!==fingerprint)throw Object.assign(new Error('Checkout key already used for different details'),{statusCode:409});return {paymentId:existing.paymentId,reference:existing.payment.providerReference!,amountMinor:prepared.amountMinor,currency:prepared.currency,reused:true};};
  const existing=await recover();if(existing)return existing;
  try{return await prisma.$transaction(async tx=>{
@@ -22,8 +23,8 @@ export async function prepareGiftCheckoutRecord(userId:string,raw:unknown,key:st
 
 // Injected sandbox transport only: never calls a live gateway from this service.
 type SandboxCheckout = (input:{reference:string;amountMinor:number;currency:string})=>Promise<{redirectUrl:string;reference:string}>;
-export async function initiateSandboxGiftCheckout(userId:string,raw:unknown,key:string,transport:SandboxCheckout){
- const record=await prepareGiftCheckoutRecord(userId,raw,key);
+export async function initiateSandboxGiftCheckout(userId:string,raw:unknown,key:string,transport:SandboxCheckout,kind:'multi_store'|'branded'='multi_store'){
+ const record=await prepareGiftCheckoutRecord(userId,raw,key,kind);
  if(record.reused)throw Object.assign(new Error('Checkout already prepared; reconcile existing payment before retrying provider'),{statusCode:409});
  const result=await transport({reference:record.reference,amountMinor:record.amountMinor,currency:record.currency});
  if(result.reference!==record.reference)throw new Error('Checkout reference mismatch');
