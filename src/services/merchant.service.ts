@@ -179,3 +179,14 @@ export async function listMerchantStatusHistory(adminId:string,merchantId:string
   return tx.merchantStatusAudit.findMany({where:{merchantId},orderBy:[{createdAt:'desc'},{id:'desc'}],skip:(page-1)*50,take:50});
  },{isolationLevel:'RepeatableRead'});
 }
+
+
+export async function listMerchantStaff(ownerId:string,merchantId:string) {
+ return prisma.$transaction(async tx=>{
+  const owner=await tx.merchantMember.findUnique({where:{merchantId_userId:{merchantId,userId:ownerId}}});
+  if(!owner?.active||owner.role!=='owner')throw forbidden();
+  const members=await tx.merchantMember.findMany({where:{merchantId},orderBy:{id:'asc'},take:100,select:{id:true,role:true,active:true,user:{select:{email:true}},branchAssignments:{select:{branch:{select:{id:true,name:true}}}}}});
+  const invitations=await tx.merchantStaffInvitation.findMany({where:{merchantId,acceptedAt:null,revokedAt:null,expiresAt:{gt:new Date()}},orderBy:{createdAt:'desc'},take:100,select:{id:true,email:true,role:true,expiresAt:true}});
+  return {members,invitations};
+ },{isolationLevel:'RepeatableRead'});
+}
