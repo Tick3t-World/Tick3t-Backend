@@ -1,0 +1,17 @@
+import { FastifyInstance } from 'fastify';
+import { z } from 'zod';
+import { authenticate } from '../../middleware/authenticate';
+import { getGiftWallet, claimGiftCard } from '../../services/gift-card.service';
+
+export default async function giftRoutes(app: FastifyInstance) {
+  app.addHook('preHandler', authenticate);
+  app.addHook('onSend', async (_request, reply, payload) => {
+    reply.header('Cache-Control', 'private, no-store');
+    return payload;
+  });
+  app.get('/wallet', async request => getGiftWallet(request.user!.sub));
+  app.post('/claim', { config: { rateLimit: { max: 5, timeWindow: '1 minute' } } }, async request => {
+    const { code } = z.object({ code: z.string().trim().min(16).max(128) }).strict().parse(request.body);
+    return claimGiftCard(request.user!.sub, code);
+  });
+}
