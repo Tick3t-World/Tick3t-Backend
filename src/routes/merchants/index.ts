@@ -1,3 +1,4 @@
+import {configureRetailCampaign} from '../../services/retail-voucher.service';
 import { getMerchantSettlementSummary } from '../../services/merchant-settlement.service';
 import { listRetailGiftProducts } from '../../services/merchant-catalogue.service';
 import { uploadMerchantArtwork, listMerchantArtwork } from '../../services/merchant-artwork.service';
@@ -43,6 +44,7 @@ export default async function merchantRoutes(app: FastifyInstance) {
   return reply.code(201).send(await uploadMerchantArtwork(request.user!.sub,merchantId,bytes));
  });
  app.get('/:merchantId/settlements/summary',async request=>getMerchantSettlementSummary(request.user!.sub,params.parse(request.params).merchantId));
+ app.post('/:merchantId/products/:productId/campaign',{config:{rateLimit:{max:20,timeWindow:'1 minute'}}},async request=>{const {merchantId,productId}=z.object({merchantId:id,productId:id}).strict().parse(request.params);return configureRetailCampaign(request.user!.sub,merchantId,productId,request.body);});
  const productParams=z.object({merchantId:id,productId:id}).strict();
  app.get('/:merchantId/products',async request=>({products:await listMerchantProducts(request.user!.sub,params.parse(request.params).merchantId)}));
  app.post('/:merchantId/products',{config:{rateLimit:{max:30,timeWindow:'1 hour'}}},async (request,reply)=>reply.code(201).send(await createMerchantProduct(request.user!.sub,params.parse(request.params).merchantId,request.body)));
