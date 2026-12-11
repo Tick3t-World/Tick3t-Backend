@@ -990,6 +990,7 @@ enum RetailGiftRedemptionStatus {
 
 model RetailGiftRedemption {
   id String @id @default(cuid())
+  presentationId String @unique
   giftCardId String
   merchantId String
   branchId String
