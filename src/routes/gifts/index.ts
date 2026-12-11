@@ -1,3 +1,4 @@
+import {listGiftMerchants,quoteMultiStoreGift} from '../../services/multi-store-gift.service';
 import { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { previewCombinedCheckout } from '../../services/gift-checkout.service';
@@ -11,6 +12,8 @@ export default async function giftRoutes(app: FastifyInstance) {
     reply.header('Cache-Control', 'private, no-store');
     return payload;
   });
+  app.get('/retail-merchants', async request=>listGiftMerchants(request.query));
+  app.post('/multi-store/quote',{config:{rateLimit:{max:10,timeWindow:'1 minute'}}},async request=>quoteMultiStoreGift(request.body));
   app.post('/vouchers/preview', { config: { rateLimit: { max: 10, timeWindow: '1 minute' } } }, async request => previewVoucher(request.user!.sub, request.body));
   app.get('/catalogue/:eventId/tiers', async request => getVoucherTicketTiers(z.object({ eventId: z.string().min(1).max(128) }).parse(request.params).eventId));
   app.get('/catalogue', async () => getGiftCatalogue());
