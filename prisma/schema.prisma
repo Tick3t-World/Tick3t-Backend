@@ -706,3 +706,41 @@ model Notification {
   @@index([userId, readAt])
   @@map("notifications")
 }
+
+
+// Stored-value gifting. Amounts are integer minor units; issuance requires verified payment.
+model GiftCard {
+  id String @id @default(cuid())
+  paymentId String @unique
+  purchaserId String
+  recipientEmail String
+  ownerId String?
+  codeHash String @unique
+  currency String
+  originalMinor Int
+  balanceMinor Int
+  scope String
+  organizerId String?
+  eventId String?
+  design String
+  message String?
+  createdAt DateTime @default(now())
+  expiresAt DateTime?
+  revokedAt DateTime?
+  entries GiftCardEntry[]
+  @@index([ownerId])
+  @@index([purchaserId])
+  @@map("gift_cards")
+}
+
+model GiftCardEntry {
+  id String @id @default(cuid())
+  giftCardId String
+  operationKey String @unique
+  deltaMinor Int
+  kind String
+  createdAt DateTime @default(now())
+  card GiftCard @relation(fields: [giftCardId], references: [id], onDelete: Restrict)
+  @@index([giftCardId, createdAt])
+  @@map("gift_card_entries")
+}
