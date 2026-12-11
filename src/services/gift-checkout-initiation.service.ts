@@ -33,3 +33,14 @@ export async function initiateSandboxGiftCheckout(userId:string,raw:unknown,key:
  if(url.protocol!=='https:'||url.username||url.password)throw new Error('Invalid checkout URL');
  return {paymentId:record.paymentId,amountMinor:record.amountMinor,currency:record.currency,redirectUrl:url.toString(),status:'pending'};
 }
+
+
+// Read-only recovery, independent of current catalogue availability.
+export async function getRetailCheckoutStatus(userId:string,paymentId:string){
+ const p=await prisma.payment.findFirst({where:{id:paymentId,userId,giftCheckoutKey:{isNot:null}},select:{id:true,status:true,amount:true,currency:true,metadataJson:true,giftCard:{select:{id:true}},retailVoucher:{select:{id:true}}}});
+ if(!p)throw Object.assign(new Error('Checkout unavailable'),{statusCode:404});
+ const meta=p.metadataJson as {type?:string}|null;
+ if(!['gift_card','retail_voucher'].includes(meta?.type??''))throw Object.assign(new Error('Checkout unavailable'),{statusCode:404});
+ const fulfillmentId=p.giftCard?.id??p.retailVoucher?.id??null;
+ return {paymentId:p.id,status:p.status,amountMinor:Number(p.amount.mul(100).toString()),currency:p.currency,fulfillmentStatus:fulfillmentId?'issued':p.status==='completed'?'reconciliation_required':'not_issued',checkoutAvailable:false};
+}
