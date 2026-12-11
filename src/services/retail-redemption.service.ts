@@ -41,7 +41,11 @@ export async function approveRetailRedemption(customerId:string,id:string){
  return prisma.$transaction(async tx=>{
   const request=await tx.retailGiftRedemption.findFirst({where:{id,customerId}});
   if(!request)throw denied();
-  if(request.status==='completed')return {id,status:'completed',amountMinor:request.amountMinor,currency:request.currency};
+  if(request.status==='completed'){
+   const credit=await tx.retailSettlementCredit.findUnique({where:{redemptionId:id}});
+   if(!credit)throw new Error('Completed redemption missing settlement credit');
+   return {id,status:'completed',amountMinor:request.amountMinor,currency:request.currency};
+  }
   const now=new Date();
   if(request.status!=='pending'||request.expiresAt<=now||request.currency!=='USD'||request.amountMinor<1||request.amountMinor>100000)throw denied();
   await requireMerchantBranchAccess(tx,request.cashierId,request.merchantId,request.branchId);
@@ -50,6 +54,8 @@ export async function approveRetailRedemption(customerId:string,id:string){
   const debited=await tx.giftCard.updateMany({where:{id:request.giftCardId,ownerId:customerId,scope:'multi_store',currency:request.currency,balanceMinor:{gte:request.amountMinor},revokedAt:null,OR:[{expiresAt:null},{expiresAt:{gt:now}}],merchantRestrictions:{some:{merchantId:request.merchantId}}},data:{balanceMinor:{decrement:request.amountMinor}}});
   if(debited.count!==1)throw denied();
   await tx.giftCardEntry.create({data:{giftCardId:request.giftCardId,operationKey:'retail:'+id,deltaMinor:-request.amountMinor,kind:'retail_spend'}});
+  // Zero fee for internal verification only; commercial activation requires an approved fee policy.
+  await tx.retailSettlementCredit.create({data:{redemptionId:id,grossMinor:request.amountMinor,feeMinor:0,netMinor:request.amountMinor,currency:request.currency}});
   return {id,status:'completed',amountMinor:request.amountMinor,currency:request.currency};
  },{isolationLevel:'Serializable'});
 }
