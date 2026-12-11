@@ -1,0 +1,28 @@
+# Merchant gifting development checkpoint
+Updated 2026-12-11. Source implementation is not production readiness. Verify current branch heads and CI before relying on this checkpoint.
+
+## Scope and branches
+All repositories exclusively Tick3t-World. Branch feature/merchant-gifting in each.
+- Backend PR https://github.com/Tick3t-World/Tick3t-Backend/pull/6
+- Web PR https://github.com/Tick3t-World/tick3t-website/pull/4
+- App PR https://github.com/Tick3t-World/Tick3t-App/pull/3
+- Vouch PR https://github.com/Tick3t-World/Vouch-mobile/pull/2
+- Command Center PR https://github.com/Tick3t-World/Tick3t-Command-Center/pull/2 (stacked on feat/command-center-foundation, not main).
+All draft. No production merge or activation.
+
+## Rules
+Preserve unrelated work; inspect source not README. Merchant administration and Brand Studio web-only; consumer parity web/mobile. Preserve Vouch event scanning and offline ticket validation; retail financial redemption online only. Backend authoritative. No live financial activation without verified provider integration and approval. Smile&Pay and crypto intended commercial providers; PayNow test adapter only. Do not fabricate tests or completion. Update this checkpoint at meaningful milestones.
+
+## Current implementation
+Merchant registry, branches, staff, artwork, Brand Studio, product catalogue, multi-store gifts, branded gift snapshots, paid and promotional voucher entitlements, campaign limits, customer wallets and QR presentation, independently authenticated redemption requests and approval, atomic debit and settlement, Vouch merchant mode, combined earnings reporting, test-only checkout preparation. All have source implementations; latest changes largely unverified. Earlier backend CI passed gift commission/migration and redemption tests before later changes. Re-run current heads. Checkout transport is injected sandbox only; no live provider. Vouch reauthenticates per operation and uses hardcoded API base; navigation and actual staging connectivity need verification. Command Center read-only temporary-token foundation.
+
+## Last checkpoint
+Backend merchant-retail-payout.service.ts commit b1cc1f1e2293b3e1dcdebbba3a0e43829354da89: owner-scoped balance, serializable reservation, admin approval/rejection, private history. Internal and untested. Next expose authenticated payout balance/history/request and admin list/review routes, then web merchant and Command Center controls. Keep test-only mutation gate.
+
+## Remaining work and release gates
+1. Payout API/UI, independently verified transfer confirmation and reconciliation; actual cash availability, refund/chargeback/reserve policy, payout destination verification, audit history and commercial provider integration. Never mark paid on unverified client evidence.
+2. Command Center merchant status and fee configuration, payout review, audit controls; preserve foundation branch and verify actual API response shapes.
+3. Checkout status/recovery and durable idempotency; real sandbox adapter and tests, provider URL allowlist, exact authenticated evidence, refund handling; no live payment until provider and regulatory prerequisites met.
+4. Verify voucher campaign publishing, expiry, claims, redemption, financial reconciliation; remove or isolate duplicate internal redemption paths. Verify wallet refresh, recipient notification, authorization and merchant artwork retention.
+5. Audit all five branches for compile errors, source/API contracts, auth and role boundaries, mock sessions, route navigation, environment configuration, race conditions and regression. Run actual migrations including new tables: existing gift-checks rebuild drop order likely needs updating for voucher/payout/checkout foreign keys. Test concurrency, replay, wrong account/branch, expiry, rollback, idempotency, provider callback, payout overcommit. Verify UI and devices; do not claim passed without results.
+6. Review latest PR diffs and CI, resolve conflicts with unrelated development, report external blockers. Keep drafts until genuinely review-ready. No production activation or merge of unverified changes.
