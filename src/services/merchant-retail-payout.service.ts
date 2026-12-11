@@ -3,7 +3,7 @@ import {Prisma} from '@prisma/client';
 import prisma from '../lib/prisma';
 const denied=()=>Object.assign(new Error('Merchant payout unavailable'),{statusCode:403});
 export async function balance(tx:Prisma.TransactionClient,merchantId:string){
- const gifts=await tx.retailSettlementCredit.aggregate({where:{currency:'USD',redemption:{merchantId,status:'completed',giftCard:{payment:{status:'completed',OR:[{retailFundingHold:{is:null}},{retailFundingHold:{is:{releasedAt:{not:null}}}}]},revokedAt:null}}},_sum:{netMinor:true}});
+ const gifts=await tx.retailSettlementCredit.aggregate({where:{currency:'USD',redemption:{merchantId,status:'completed',card:{payment:{status:'completed',OR:[{retailFundingHold:{is:null}},{retailFundingHold:{is:{releasedAt:{not:null}}}}]},revokedAt:null}}},_sum:{netMinor:true}});
  const vouchers=await tx.retailVoucherUse.aggregate({where:{merchantId,currency:'USD',voucher:{kind:'paid_voucher',payment:{status:'completed',OR:[{retailFundingHold:{is:null}},{retailFundingHold:{is:{releasedAt:{not:null}}}}]}}},_sum:{netMinor:true}});
  const payouts=await tx.merchantRetailPayout.aggregate({where:{merchantId,currency:'USD',status:{in:['pending','approved','paid']}},_sum:{amountMinor:true}});
  const earnedMinor=(gifts._sum.netMinor??0)+(vouchers._sum.netMinor??0);
