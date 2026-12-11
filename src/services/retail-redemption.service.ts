@@ -16,7 +16,7 @@ export async function requestRetailRedemption(cashierId:string,raw:unknown){
    await requireMerchantBranchAccess(tx,cashierId,data.merchantId,data.branchId);
    const now=new Date();
    if(claims.exp*1000<=now.getTime())throw denied();
-   const card=await tx.giftCard.findFirst({where:{id:claims.giftId,ownerId:claims.sub,scope:'multi_store',currency:'USD',balanceMinor:{gte:data.amountMinor},revokedAt:null,OR:[{expiresAt:null},{expiresAt:{gt:now}}],merchantRestrictions:{some:{merchantId:data.merchantId}}},select:{id:true}});
+   const card=await tx.giftCard.findFirst({where:{id:claims.giftId,ownerId:claims.sub,scope:'multi_store',currency:'USD',balanceMinor:{gte:data.amountMinor},payment:{status:'completed',OR:[{retailFundingHold:{is:null}},{retailFundingHold:{is:{releasedAt:{not:null}}}}]},revokedAt:null,OR:[{expiresAt:null},{expiresAt:{gt:now}}],merchantRestrictions:{some:{merchantId:data.merchantId}}},select:{id:true}});
    if(!card)throw denied();
    return tx.retailGiftRedemption.create({data:{presentationId:claims.jti,giftCardId:card.id,merchantId:data.merchantId,branchId:data.branchId,customerId:claims.sub,cashierId,amountMinor:data.amountMinor,currency:'USD',expiresAt:new Date(now.getTime()+120000)},select:{id:true,status:true,amountMinor:true,currency:true,expiresAt:true}});
   },{isolationLevel:'Serializable'});
@@ -52,7 +52,7 @@ export async function approveRetailRedemption(customerId:string,id:string){
   await requireMerchantBranchAccess(tx,request.cashierId,request.merchantId,request.branchId);
   const changed=await tx.retailGiftRedemption.updateMany({where:{id,customerId,status:'pending',expiresAt:{gt:now}},data:{status:'completed',completedAt:now}});
   if(changed.count!==1)throw denied();
-  const debited=await tx.giftCard.updateMany({where:{id:request.giftCardId,ownerId:customerId,scope:'multi_store',currency:request.currency,balanceMinor:{gte:request.amountMinor},revokedAt:null,OR:[{expiresAt:null},{expiresAt:{gt:now}}],merchantRestrictions:{some:{merchantId:request.merchantId}}},data:{balanceMinor:{decrement:request.amountMinor}}});
+  const debited=await tx.giftCard.updateMany({where:{id:request.giftCardId,ownerId:customerId,scope:'multi_store',currency:request.currency,balanceMinor:{gte:request.amountMinor},payment:{status:'completed',OR:[{retailFundingHold:{is:null}},{retailFundingHold:{is:{releasedAt:{not:null}}}}]},revokedAt:null,OR:[{expiresAt:null},{expiresAt:{gt:now}}],merchantRestrictions:{some:{merchantId:request.merchantId}}},data:{balanceMinor:{decrement:request.amountMinor}}});
   if(debited.count!==1)throw denied();
   await tx.giftCardEntry.create({data:{giftCardId:request.giftCardId,operationKey:'retail:'+id,deltaMinor:-request.amountMinor,kind:'retail_spend'}});
   const policy=await tx.merchantRetailFeePolicy.findUnique({where:{merchantId:request.merchantId}});
@@ -84,7 +84,7 @@ export async function previewRetailRedemption(cashierId:string,raw:unknown){
   const now=new Date();
   if(claims.exp*1000<=now.getTime())throw denied();
   if(await tx.retailGiftRedemption.findUnique({where:{presentationId:claims.jti},select:{id:true}}))throw denied();
-  const card=await tx.giftCard.findFirst({where:{id:claims.giftId,ownerId:claims.sub,scope:'multi_store',currency:'USD',balanceMinor:{gte:data.amountMinor},revokedAt:null,OR:[{expiresAt:null},{expiresAt:{gt:now}}],merchantRestrictions:{some:{merchantId:data.merchantId}}},select:{id:true}});
+  const card=await tx.giftCard.findFirst({where:{id:claims.giftId,ownerId:claims.sub,scope:'multi_store',currency:'USD',balanceMinor:{gte:data.amountMinor},payment:{status:'completed',OR:[{retailFundingHold:{is:null}},{retailFundingHold:{is:{releasedAt:{not:null}}}}]},revokedAt:null,OR:[{expiresAt:null},{expiresAt:{gt:now}}],merchantRestrictions:{some:{merchantId:data.merchantId}}},select:{id:true}});
   if(!card||!await tx.merchantRetailFeePolicy.findUnique({where:{merchantId:data.merchantId}}))throw denied();
   return {eligible:true,amountMinor:data.amountMinor,currency:'USD',paymentAvailable:false};
  },{isolationLevel:'RepeatableRead'});
