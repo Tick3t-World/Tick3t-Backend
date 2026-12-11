@@ -5,6 +5,7 @@ import prisma from '../lib/prisma';
 import { debitGiftInTransaction } from './gift-card.service';
 import { calculateVoucherDiscount, consumeVoucherInTransaction } from './voucher.service';
 import { issueTicketsInTransaction } from './ticket.service';
+import { calculateFeeBreakdown } from './payout.service';
 
 const inputSchema = z.object({
   eventId: z.string().min(1).max(128),
@@ -33,7 +34,7 @@ export async function completeCoveredCheckout(userId: string, raw: unknown) {
     }
     const now = new Date();
     const tier = await tx.ticketTier.findUnique({ where: { id: input.ticketTierId }, include: { event: true } });
-    if (!tier || tier.eventId !== input.eventId || tier.event.status !== 'published' || tier.event.startsAt <= now ||
+    if (!tier || tier.currency !== 'USD' || tier.eventId !== input.eventId || tier.event.status !== 'published' || tier.event.startsAt <= now ||
         tier.remainingSupply < input.quantity || (tier.saleStartsAt && tier.saleStartsAt > now) || (tier.saleEndsAt && tier.saleEndsAt <= now)) throw unavailable();
     const subtotalMinor = Number(tier.price.mul(100).mul(input.quantity).toString());
     if (!Number.isSafeInteger(subtotalMinor) || subtotalMinor <= 0) throw unavailable();
@@ -49,7 +50,13 @@ export async function completeCoveredCheckout(userId: string, raw: unknown) {
     if (input.giftId) await debitGiftInTransaction(tx, { ...common, giftId: input.giftId, amountMinor: due });
     const tickets = await issueTicketsInTransaction(tx, { eventId: input.eventId, ticketTierId: tier.id, purchaserId: userId, quantity: input.quantity, purchasePrice: due / 100 / input.quantity }, tier.price);
     const ids = tickets.map(t => t.id);
-    await tx.payment.update({ where: { id }, data: { status: 'completed', ticketIdsJson: ids } });
+    // Gift-funded ticket revenue is recognized when stored value is spent,
+    // not when the gift card is originally purchased. External cash remains zero.
+    const { platformFeeAmount, recipientAmount } = calculateFeeBreakdown(due / 100);
+    await tx.payment.update({ where: { id }, data: {
+      status: 'completed', ticketIdsJson: ids,
+      platformFeeAmount, recipientAmount, recipientId: tier.event.organizerId,
+    } });
     return { paymentId: id, tickets: ids };
       }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
     } catch (error) {
