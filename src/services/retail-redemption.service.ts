@@ -24,3 +24,32 @@ export async function requestRetailRedemption(cashierId:string,raw:unknown){
   throw error;
  }
 }
+
+
+export async function listPendingRetailRedemptions(customerId:string){
+ return prisma.retailGiftRedemption.findMany({where:{customerId,status:'pending',expiresAt:{gt:new Date()}},select:{id:true,amountMinor:true,currency:true,expiresAt:true,giftCardId:true,branch:{select:{name:true,merchant:{select:{displayName:true}}}}},orderBy:{createdAt:'desc'},take:50});
+}
+
+export async function declineRetailRedemption(customerId:string,id:string){
+ const result=await prisma.retailGiftRedemption.updateMany({where:{id,customerId,status:'pending'},data:{status:'cancelled'}});
+ if(result.count!==1)throw denied();
+ return {id,status:'cancelled'};
+}
+
+// Internal only until merchant settlement accounting and release gates are implemented.
+export async function approveRetailRedemption(customerId:string,id:string){
+ return prisma.$transaction(async tx=>{
+  const request=await tx.retailGiftRedemption.findFirst({where:{id,customerId}});
+  if(!request)throw denied();
+  if(request.status==='completed')return {id,status:'completed',amountMinor:request.amountMinor,currency:request.currency};
+  const now=new Date();
+  if(request.status!=='pending'||request.expiresAt<=now||request.currency!=='USD'||request.amountMinor<1||request.amountMinor>100000)throw denied();
+  await requireMerchantBranchAccess(tx,request.cashierId,request.merchantId,request.branchId);
+  const changed=await tx.retailGiftRedemption.updateMany({where:{id,customerId,status:'pending',expiresAt:{gt:now}},data:{status:'completed',completedAt:now}});
+  if(changed.count!==1)throw denied();
+  const debited=await tx.giftCard.updateMany({where:{id:request.giftCardId,ownerId:customerId,scope:'multi_store',currency:request.currency,balanceMinor:{gte:request.amountMinor},revokedAt:null,OR:[{expiresAt:null},{expiresAt:{gt:now}}],merchantRestrictions:{some:{merchantId:request.merchantId}}},data:{balanceMinor:{decrement:request.amountMinor}}});
+  if(debited.count!==1)throw denied();
+  await tx.giftCardEntry.create({data:{giftCardId:request.giftCardId,operationKey:'retail:'+id,deltaMinor:-request.amountMinor,kind:'retail_spend'}});
+  return {id,status:'completed',amountMinor:request.amountMinor,currency:request.currency};
+ },{isolationLevel:'Serializable'});
+}
