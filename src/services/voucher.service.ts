@@ -28,7 +28,7 @@ export async function previewVoucher(userId: string, input: unknown) {
     prisma.ticketTier.findUnique({ where: { id: data.ticketTierId }, include: { event: true } }),
   ]);
   const now = new Date();
-  if (!voucher || !tier || tier.eventId !== data.eventId || tier.event.status !== 'published' || tier.event.startsAt <= now || tier.remainingSupply < data.quantity ||
+  if (!voucher || !tier || tier.eventId !== data.eventId || tier.event.status !== 'published' || tier.event.startsAt <= now || tier.remainingSupply < data.quantity || (tier.saleStartsAt && tier.saleStartsAt > now) || (tier.saleEndsAt && tier.saleEndsAt <= now) ||
       voucher.disabledAt || voucher.startsAt > now || voucher.expiresAt <= now || voucher.uses >= voucher.maxUses ||
       voucher.currency !== tier.currency || (voucher.eventId && voucher.eventId !== tier.eventId) ||
       (voucher.organizerId && voucher.organizerId !== tier.event.organizerId)) throw unavailable();
