@@ -163,3 +163,31 @@ export async function getVoucherTicketTiers(eventId: string) {
   });
   return { tiers: tiers.map(t => ({ id: t.id, name: t.name, currency: t.currency, priceMinor: Number(t.price.mul(100).toString()), maxQuantity: Math.min(10, t.remainingSupply) })) };
 }
+
+
+// Read-only checkout eligibility. Never reserves or deducts funds.
+export async function previewGiftSpend(userId: string, input: unknown) {
+  const data = z.object({
+    giftId: z.string().min(1).max(128),
+    eventId: z.string().min(1).max(128),
+    ticketTierId: z.string().min(1).max(128),
+    quantity: z.number().int().min(1).max(10),
+  }).strict().parse(input);
+  const [card, tier] = await Promise.all([
+    prisma.giftCard.findFirst({ where: { id: data.giftId, ownerId: userId } }),
+    prisma.ticketTier.findUnique({ where: { id: data.ticketTierId }, include: { event: true } }),
+  ]);
+  const now = new Date();
+  if (!card || !tier || card.revokedAt || (card.expiresAt && card.expiresAt <= now) ||
+      card.balanceMinor <= 0 || card.currency !== tier.currency ||
+      tier.eventId !== data.eventId || tier.event.status !== 'published' || tier.event.startsAt <= now ||
+      tier.remainingSupply < data.quantity || (tier.saleStartsAt && tier.saleStartsAt > now) ||
+      (tier.saleEndsAt && tier.saleEndsAt <= now) ||
+      (card.scope !== 'universal' && card.scope !== 'organizer' && card.scope !== 'event') ||
+      (card.scope === 'organizer' && card.organizerId !== tier.event.organizerId) ||
+      (card.scope === 'event' && (card.eventId !== tier.eventId || card.organizerId !== tier.event.organizerId))) throw unavailable();
+  const subtotalMinor = Number(tier.price.mul(100).mul(data.quantity).toString());
+  if (!Number.isSafeInteger(subtotalMinor) || subtotalMinor <= 0) throw unavailable();
+  const appliedMinor = Math.min(card.balanceMinor, subtotalMinor);
+  return { currency: card.currency, subtotalMinor, appliedMinor, remainingDueMinor: subtotalMinor - appliedMinor, projectedBalanceMinor: card.balanceMinor - appliedMinor, previewOnly: true };
+}
