@@ -151,3 +151,15 @@ export async function getGiftCatalogue() {
   const organizers = Array.from(new Map(events.map(e => [e.organizer.id, e.organizer])).values());
   return { events, organizers, restrictedPurchasesAvailable: false };
 }
+
+
+export async function getVoucherTicketTiers(eventId: string) {
+  const now = new Date();
+  const tiers = await prisma.ticketTier.findMany({
+    where: { eventId, event: { status: 'published', startsAt: { gt: now } }, remainingSupply: { gt: 0 },
+      AND: [{ OR: [{ saleStartsAt: null }, { saleStartsAt: { lte: now } }] }, { OR: [{ saleEndsAt: null }, { saleEndsAt: { gt: now } }] }] },
+    select: { id: true, name: true, price: true, currency: true, remainingSupply: true },
+    orderBy: [{ price: 'asc' }, { id: 'asc' }], take: 100,
+  });
+  return { tiers: tiers.map(t => ({ id: t.id, name: t.name, currency: t.currency, priceMinor: Number(t.price.mul(100).toString()), maxQuantity: Math.min(10, t.remainingSupply) })) };
+}
