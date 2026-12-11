@@ -73,3 +73,31 @@ export async function issueVerifiedGift(paymentId: string) {
     throw error;
   }
 }
+
+
+// Recipient recovery uses verified account ownership, not reversible stored secrets.
+export async function recoverReceivedGift(userId: string, giftId: string) {
+  return prisma.$transaction(async tx => {
+    const user = await tx.user.findUnique({ where: { id: userId }, select: { email: true, emailVerifiedAt: true } });
+    if (!user?.emailVerifiedAt) throw Object.assign(new Error('Verify your email before claiming a gift'), { statusCode: 403 });
+    const card = await tx.giftCard.findUnique({ where: { id: giftId } });
+    const now = new Date();
+    if (!card || card.recipientEmail.toLowerCase() !== user.email.toLowerCase() || card.revokedAt || (card.expiresAt && card.expiresAt <= now)) throw unavailable();
+    if (card.ownerId === userId) return { id: card.id, status: 'claimed' };
+    if (card.ownerId) throw unavailable();
+    const updated = await tx.giftCard.updateMany({ where: { id: giftId, ownerId: null, recipientEmail: card.recipientEmail, revokedAt: null, OR: [{ expiresAt: null }, { expiresAt: { gt: now } }] }, data: { ownerId: userId } });
+    if (updated.count !== 1) throw unavailable();
+    await tx.giftCardEntry.create({ data: { giftCardId: giftId, operationKey: 'claim:' + giftId, deltaMinor: 0, kind: 'claim' } });
+    return { id: giftId, status: 'claimed' };
+  });
+}
+
+export async function listUnclaimedGifts(userId: string) {
+  const user = await prisma.user.findUnique({ where: { id: userId }, select: { email: true, emailVerifiedAt: true } });
+  if (!user?.emailVerifiedAt) return [];
+  return prisma.giftCard.findMany({
+    where: { recipientEmail: { equals: user.email, mode: 'insensitive' }, ownerId: null, revokedAt: null, OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }] },
+    select: { id: true, currency: true, originalMinor: true, design: true, message: true, createdAt: true, expiresAt: true },
+    orderBy: { createdAt: 'desc' }, take: 100,
+  });
+}
