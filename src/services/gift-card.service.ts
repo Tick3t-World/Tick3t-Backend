@@ -224,3 +224,19 @@ export async function debitGiftInTransaction(tx: Prisma.TransactionClient, input
   if (updated.count !== 1) throw unavailable();
   return tx.giftCardEntry.create({ data: { giftCardId: input.giftId, operationKey, deltaMinor: -input.amountMinor, kind: 'spend' } });
 }
+
+
+// Explicit purchaser-triggered notification retry. The recipient is always taken
+// from the issued card, never from client input. No plaintext claim code is sent.
+export async function resendGiftNotification(userId: string, giftId: string) {
+  const card = await prisma.giftCard.findFirst({
+    where: { id: giftId, purchaserId: userId, ownerId: null, revokedAt: null,
+      OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }],
+      payment: { status: 'completed' } },
+    select: { recipientEmail: true, currency: true, originalMinor: true, message: true },
+  });
+  if (!card) throw unavailable();
+  const { giftReceivedTemplate, sendEmail } = await import('../lib/email');
+  await sendEmail({ to: card.recipientEmail, ...giftReceivedTemplate({ currency: card.currency, amountMinor: card.originalMinor, message: card.message }) });
+  return { status: 'submitted' };
+}
