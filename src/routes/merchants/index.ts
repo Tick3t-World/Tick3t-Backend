@@ -5,7 +5,7 @@ import { createMerchantProduct, listMerchantProducts, changeMerchantProductStatu
 import { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { authenticate } from '../../middleware/authenticate';
-import { registerMerchant, listMyMerchants, listMerchantBranches, createMerchantBranch, inviteMerchantStaff, acceptMerchantInvitation, revokeMerchantInvitation, revokeMerchantStaff, listMerchantStaff } from '../../services/merchant.service';
+import { registerMerchant, listMyMerchants, listMerchantBranches, createMerchantBranch, inviteMerchantStaff, acceptMerchantInvitation, revokeMerchantInvitation, revokeMerchantStaff, listMerchantStaff, listRetailStaffOutlets } from '../../services/merchant.service';
 
 const params = z.object({ merchantId: z.string().min(1).max(128) }).strict();
 export default async function merchantRoutes(app: FastifyInstance) {
@@ -49,6 +49,7 @@ export default async function merchantRoutes(app: FastifyInstance) {
  app.patch('/:merchantId/products/:productId',async request=>{const {merchantId,productId}=productParams.parse(request.params);return editMerchantProduct(request.user!.sub,merchantId,productId,request.body);});
  app.post('/:merchantId/products/:productId/duplicate',{config:{rateLimit:{max:30,timeWindow:'1 hour'}}},async (request,reply)=>{const {merchantId,productId}=productParams.parse(request.params);return reply.code(201).send(await duplicateMerchantProduct(request.user!.sub,merchantId,productId));});
  app.post('/:merchantId/products/:productId/status',async request=>{const {merchantId,productId}=productParams.parse(request.params);return changeMerchantProductStatus(request.user!.sub,merchantId,productId,request.body);});
+ app.get('/retail-outlets', async request=>({outlets:await listRetailStaffOutlets(request.user!.sub),redemptionAvailable:false}));
  app.get('/me', async request => ({ memberships: await listMyMerchants(request.user!.sub) }));
  app.post('/', { config: { rateLimit: { max: 3, timeWindow: '1 hour' } } }, async (request, reply) => {
   const merchant = await registerMerchant(request.user!.sub, request.body);
