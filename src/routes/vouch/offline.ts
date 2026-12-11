@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { authenticate } from '../../middleware/authenticate';
 import { registerOfflineDevice, createDeviceChallenge, revokeOfflineDevice } from '../../services/offline-device.service';
 import { issueOfflineManifest } from '../../services/offline-manifest.service';
+import { listOfflineConflicts } from '../../services/offline-review.service';
 import { reconcileOfflineScan } from '../../services/offline-reconciliation.service';
 import { offlineScanSchema } from '../../lib/offline-reconciliation';
 import { loadOfflineSigningKey } from '../../lib/offline-signing';
@@ -52,6 +53,11 @@ export default async function offlineRoutes(app: FastifyInstance) {
       }
     }
     return {results};
+  });
+  app.get('/events/:eventId/conflicts',async request=>{
+    const {eventId}=z.object({eventId:z.string().min(1).max(128)}).parse(request.params);
+    const query=z.object({limit:z.coerce.number().int().min(1).max(100).default(50),cursor:z.string().max(128).optional()}).parse(request.query);
+    return listOfflineConflicts(eventId,request.user!.sub,query.limit,query.cursor);
   });
   app.post('/devices/revoke',async request=>{
     const body=scope.parse(request.body);
