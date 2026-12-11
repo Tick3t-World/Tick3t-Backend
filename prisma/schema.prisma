@@ -744,6 +744,7 @@ model OfflineManifestAudit {
   expiresAt DateTime
   device OfflineDevice @relation(fields: [deviceId], references: [id], onDelete: Restrict)
   scans OfflineScanReceipt[]
+  credentials OfflineManifestCredential[]
   @@index([deviceId, expiresAt])
   @@map("offline_manifest_audits")
 }
@@ -774,4 +775,13 @@ model OfflineConflictReview {
   createdAt DateTime @default(now())
   receipt OfflineScanReceipt @relation(fields: [receiptId], references: [id], onDelete: Restrict)
   @@map("offline_conflict_reviews")
+}
+
+model OfflineManifestCredential {
+  manifestId String
+  credentialHash String
+  ticketId String
+  manifest OfflineManifestAudit @relation(fields: [manifestId], references: [id], onDelete: Restrict)
+  @@id([manifestId, credentialHash])
+  @@map("offline_manifest_credentials")
 }
