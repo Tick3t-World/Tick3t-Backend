@@ -844,7 +844,9 @@ model MerchantMember {
   active Boolean @default(true)
   merchant Merchant @relation(fields: [merchantId], references: [id])
   user User @relation(fields: [userId], references: [id])
+  branchAssignments MerchantBranchAssignment[]
   @@unique([merchantId, userId])
+  @@unique([id, merchantId])
   @@index([userId, active])
   @@map("merchant_members")
 }
@@ -857,6 +859,20 @@ model MerchantBranch {
   active Boolean @default(true)
   createdAt DateTime @default(now())
   merchant Merchant @relation(fields: [merchantId], references: [id])
+  staffAssignments MerchantBranchAssignment[]
+  @@unique([id, merchantId])
   @@index([merchantId, active])
   @@map("merchant_branches")
+}
+
+
+model MerchantBranchAssignment {
+  memberId String
+  branchId String
+  merchantId String
+  member MerchantMember @relation(fields: [memberId, merchantId], references: [id, merchantId], onDelete: Cascade)
+  branch MerchantBranch @relation(fields: [branchId, merchantId], references: [id, merchantId], onDelete: Cascade)
+  @@id([memberId, branchId])
+  @@index([branchId, merchantId])
+  @@map("merchant_branch_assignments")
 }
