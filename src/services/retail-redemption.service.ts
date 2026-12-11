@@ -72,3 +72,20 @@ export async function getRetailRequestStatus(cashierId:string,id:string){
   return {id:request.id,status:request.status==='pending'&&request.expiresAt<=new Date()?'expired':request.status,amountMinor:request.amountMinor,currency:request.currency,expiresAt:request.expiresAt,completedAt:request.completedAt};
  },{isolationLevel:'RepeatableRead'});
 }
+
+
+// Read-only preview: never consumes a presentation or reserves funds.
+export async function previewRetailRedemption(cashierId:string,raw:unknown){
+ const data=input.parse(raw);
+ const claims=verifyRetailGiftToken(data.token);
+ if(claims.sub===cashierId)throw denied();
+ return prisma.$transaction(async tx=>{
+  await requireMerchantBranchAccess(tx,cashierId,data.merchantId,data.branchId);
+  const now=new Date();
+  if(claims.exp*1000<=now.getTime())throw denied();
+  if(await tx.retailGiftRedemption.findUnique({where:{presentationId:claims.jti},select:{id:true}}))throw denied();
+  const card=await tx.giftCard.findFirst({where:{id:claims.giftId,ownerId:claims.sub,scope:'multi_store',currency:'USD',balanceMinor:{gte:data.amountMinor},revokedAt:null,OR:[{expiresAt:null},{expiresAt:{gt:now}}],merchantRestrictions:{some:{merchantId:data.merchantId}}},select:{id:true}});
+  if(!card||!await tx.merchantRetailFeePolicy.findUnique({where:{merchantId:data.merchantId}}))throw denied();
+  return {eligible:true,amountMinor:data.amountMinor,currency:'USD',paymentAvailable:false};
+ },{isolationLevel:'RepeatableRead'});
+}
