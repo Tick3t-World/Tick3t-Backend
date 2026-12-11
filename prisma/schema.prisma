@@ -744,6 +744,8 @@ model GiftCard {
   createdAt DateTime @default(now())
   expiresAt DateTime?
   revokedAt DateTime?
+  notificationSubmittedAt DateTime?
+  notificationFailedAt DateTime?
   entries GiftCardEntry[]
   payment Payment @relation(fields: [paymentId], references: [id], onDelete: Restrict, onUpdate: NoAction)
   purchaser User @relation("GiftPurchaser", fields: [purchaserId], references: [id], onDelete: Restrict, onUpdate: NoAction)
