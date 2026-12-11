@@ -235,13 +235,13 @@ export async function handlePaynowWebhook(body: Record<string, string>) {
       return { received: true };
     }
 
-    if (meta?.type === 'gift_card') {
+    if (meta?.type === 'gift_card' || meta?.type === 'retail_voucher') {
       if(process.env.NODE_ENV==='test'&&process.env.GIFT_FUNDING_TEST_ENABLED==='true'&&status?.toLowerCase()==='paid'){
         await confirmPaynowGiftCallback(payment.id,body);
       }
       return { received: true };
     }
-    if (meta?.type === 'retail_voucher' || meta?.type === 'covered_checkout') return { received: true };
+    if (meta?.type === 'covered_checkout') return { received: true };
     if (payment.status === 'pending') {
       await fulfillTicketPurchase(payment).catch((err) => {
         console.error('[Webhook] Ticket fulfillment failed:', err.message);
