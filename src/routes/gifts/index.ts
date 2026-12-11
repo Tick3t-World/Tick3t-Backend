@@ -1,3 +1,4 @@
+import {createRetailGiftToken} from '../../services/retail-gift-token.service';
 import {listPendingRetailRedemptions,declineRetailRedemption,getRetailRequestStatus,previewRetailRedemption} from '../../services/retail-redemption.service';
 import {listGiftMerchants,quoteMultiStoreGift} from '../../services/multi-store-gift.service';
 import { FastifyInstance } from 'fastify';
@@ -14,6 +15,10 @@ export default async function giftRoutes(app: FastifyInstance) {
     return payload;
   });
   app.post('/retail/preview',{config:{rateLimit:{max:15,timeWindow:'1 minute'}}},async request=>previewRetailRedemption(request.user!.sub,request.body));
+  app.post('/retail/presentation',{config:{rateLimit:{max:10,timeWindow:'1 minute'}}},async request=>{
+    const {giftId}=z.object({giftId:z.string().min(1).max(128)}).strict().parse(request.body);
+    return {...await createRetailGiftToken(request.user!.sub,giftId),paymentAvailable:false};
+  });
   app.get('/retail/pending',async request=>({requests:await listPendingRetailRedemptions(request.user!.sub),approvalAvailable:false}));
   app.post('/retail/:id/decline',async request=>declineRetailRedemption(request.user!.sub,z.object({id:z.string().min(1).max(128)}).strict().parse(request.params).id));
   app.get('/retail/:id/status',{config:{rateLimit:{max:30,timeWindow:'1 minute'}}},async request=>getRetailRequestStatus(request.user!.sub,z.object({id:z.string().min(1).max(128)}).strict().parse(request.params).id));
