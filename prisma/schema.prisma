@@ -748,6 +748,7 @@ model GiftCard {
   revokedAt DateTime?
   notificationSubmittedAt DateTime?
   notificationFailedAt DateTime?
+  retailRedemptions RetailGiftRedemption[]
   merchantRestrictions GiftMerchantRestriction[]
   entries GiftCardEntry[]
   payment Payment @relation(fields: [paymentId], references: [id], onDelete: Restrict, onUpdate: NoAction)
@@ -865,6 +866,7 @@ model MerchantBranch {
   active Boolean @default(true)
   createdAt DateTime @default(now())
   merchant Merchant @relation(fields: [merchantId], references: [id])
+  retailRedemptions RetailGiftRedemption[]
   staffAssignments MerchantBranchAssignment[]
   @@unique([id, merchantId])
   @@index([merchantId, active])
@@ -977,4 +979,31 @@ model GiftMerchantRestriction {
   @@id([giftCardId, merchantId])
   @@index([merchantId])
   @@map("gift_merchant_restrictions")
+}
+
+
+enum RetailGiftRedemptionStatus {
+  pending
+  completed
+  cancelled
+}
+
+model RetailGiftRedemption {
+  id String @id @default(cuid())
+  giftCardId String
+  merchantId String
+  branchId String
+  customerId String
+  cashierId String
+  amountMinor Int
+  currency String
+  status RetailGiftRedemptionStatus @default(pending)
+  expiresAt DateTime
+  completedAt DateTime?
+  createdAt DateTime @default(now())
+  card GiftCard @relation(fields: [giftCardId], references: [id], onDelete: Restrict)
+  branch MerchantBranch @relation(fields: [branchId, merchantId], references: [id, merchantId], onDelete: Restrict)
+  @@index([customerId, status])
+  @@index([merchantId, status])
+  @@map("retail_gift_redemptions")
 }
