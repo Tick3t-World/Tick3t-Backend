@@ -934,6 +934,10 @@ model MerchantGiftProduct {
   title String
   description String
   terms String
+  logoArtworkId String?
+  backgroundArtworkId String?
+  logoArtwork MerchantArtwork? @relation("ProductLogo", fields: [logoArtworkId, merchantId], references: [id, merchantId], onDelete: Restrict)
+  backgroundArtwork MerchantArtwork? @relation("ProductBackground", fields: [backgroundArtworkId, merchantId], references: [id, merchantId], onDelete: Restrict)
   brandColor String
   accentColor String
   currency String @default("USD")
@@ -955,6 +959,9 @@ model MerchantArtwork {
   url String
   createdAt DateTime @default(now())
   merchant Merchant @relation(fields: [merchantId], references: [id], onDelete: Restrict)
+  logoProducts MerchantGiftProduct[] @relation("ProductLogo")
+  backgroundProducts MerchantGiftProduct[] @relation("ProductBackground")
+  @@unique([id, merchantId])
   @@index([merchantId, createdAt])
   @@map("merchant_artwork")
 }
