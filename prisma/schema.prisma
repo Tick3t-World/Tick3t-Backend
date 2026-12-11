@@ -1002,9 +1002,22 @@ model RetailGiftRedemption {
   expiresAt DateTime
   completedAt DateTime?
   createdAt DateTime @default(now())
+  settlement RetailSettlementCredit?
   card GiftCard @relation(fields: [giftCardId], references: [id], onDelete: Restrict)
   branch MerchantBranch @relation(fields: [branchId, merchantId], references: [id, merchantId], onDelete: Restrict)
   @@index([customerId, status])
   @@index([merchantId, status])
   @@map("retail_gift_redemptions")
+}
+
+
+model RetailSettlementCredit {
+  redemptionId String @id
+  grossMinor Int
+  feeMinor Int
+  netMinor Int
+  currency String
+  createdAt DateTime @default(now())
+  redemption RetailGiftRedemption @relation(fields: [redemptionId], references: [id], onDelete: Restrict)
+  @@map("retail_settlement_credits")
 }
