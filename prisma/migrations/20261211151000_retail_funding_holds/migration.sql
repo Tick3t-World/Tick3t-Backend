@@ -1,0 +1,6 @@
+CREATE TABLE "retail_funding_holds" (
+ "paymentId" TEXT PRIMARY KEY REFERENCES "payments"("id") ON DELETE RESTRICT ON UPDATE CASCADE,
+ "reason" TEXT NOT NULL,
+ "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+ "releasedAt" TIMESTAMP(3)
+);
