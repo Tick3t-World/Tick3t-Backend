@@ -839,6 +839,7 @@ model Merchant {
   artwork MerchantArtwork[]
   giftRestrictions GiftMerchantRestriction[]
   giftProducts MerchantGiftProduct[]
+  retailPayouts MerchantRetailPayout[]
   retailFeePolicy MerchantRetailFeePolicy?
   statusHistory MerchantStatusAudit[]
   invitations MerchantStaffInvitation[]
@@ -1115,4 +1116,30 @@ model RetailVoucherRequest {
   voucher RetailVoucherEntitlement @relation(fields:[voucherId], references:[id], onDelete:Restrict)
   @@index([customerId,status])
   @@map("retail_voucher_requests")
+}
+
+
+enum MerchantRetailPayoutStatus {
+ pending
+ approved
+ rejected
+ paid
+}
+
+model MerchantRetailPayout {
+ id String @id @default(cuid())
+ merchantId String
+ requestedBy String
+ requestKey String
+ amountMinor Int
+ currency String @default("USD")
+ status MerchantRetailPayoutStatus @default(pending)
+ reviewedBy String?
+ reviewedAt DateTime?
+ providerReference String? @unique
+ createdAt DateTime @default(now())
+ merchant Merchant @relation(fields:[merchantId], references:[id], onDelete:Restrict)
+ @@unique([merchantId,requestKey])
+ @@index([merchantId,status])
+ @@map("merchant_retail_payouts")
 }
