@@ -134,3 +134,25 @@ export async function revokeMerchantInvitation(ownerId:string,merchantId:string,
   return {status:'revoked'};
  },{isolationLevel:'Serializable'});
 }
+
+
+export async function listMerchantsForAdmin(adminId:string,raw:unknown) {
+ const input=z.object({status:z.enum(['pending','verified','suspended']).optional(),page:z.coerce.number().int().min(1).max(10000).default(1)}).strict().parse(raw);
+ return prisma.$transaction(async tx=>{
+  const admin=await tx.userRole.findUnique({where:{userId:adminId}});
+  if(admin?.role!=='admin')throw forbidden();
+  return tx.merchant.findMany({where:{status:input.status},skip:(input.page-1)*50,take:50,orderBy:[{createdAt:'desc'},{id:'asc'}],include:{_count:{select:{branches:true,members:true}}}});
+ });
+}
+
+export async function changeMerchantStatus(adminId:string,merchantId:string,raw:unknown) {
+ const input=z.object({status:z.enum(['verified','suspended','pending']),expectedStatus:z.enum(['verified','suspended','pending'])}).strict().parse(raw);
+ return prisma.$transaction(async tx=>{
+  const admin=await tx.userRole.findUnique({where:{userId:adminId}});
+  if(admin?.role!=='admin')throw forbidden();
+  const changed=await tx.merchant.updateMany({where:{id:merchantId,status:input.expectedStatus},data:{status:input.status}});
+  if(changed.count!==1)throw Object.assign(new Error('Merchant status changed or unavailable'),{statusCode:409});
+  if(input.status==='suspended')await tx.merchantStaffInvitation.updateMany({where:{merchantId,acceptedAt:null,revokedAt:null},data:{revokedAt:new Date()}});
+  return {id:merchantId,status:input.status};
+ },{isolationLevel:'Serializable'});
+}
