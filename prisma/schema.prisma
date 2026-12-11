@@ -1062,6 +1062,7 @@ model RetailVoucherEntitlement {
   kind MerchantGiftProductKind
   createdAt DateTime @default(now())
   redeemedAt DateTime?
+  redemption RetailVoucherUse?
   product MerchantGiftProduct @relation(fields:[productId], references:[id], onDelete:Restrict)
   payment Payment? @relation(fields:[paymentId], references:[id], onDelete:Restrict)
   @@index([ownerId])
@@ -1078,4 +1079,22 @@ model RetailVoucherCampaign {
   claims Int @default(0)
   product MerchantGiftProduct @relation(fields:[productId], references:[id], onDelete:Restrict)
   @@map("retail_voucher_campaigns")
+}
+
+
+model RetailVoucherUse {
+  voucherId String @id
+  presentationId String @unique
+  merchantId String
+  branchId String
+  cashierId String
+  customerId String
+  grossMinor Int
+  feeMinor Int
+  netMinor Int
+  currency String
+  createdAt DateTime @default(now())
+  voucher RetailVoucherEntitlement @relation(fields:[voucherId], references:[id], onDelete:Restrict)
+  @@index([merchantId,createdAt])
+  @@map("retail_voucher_uses")
 }
