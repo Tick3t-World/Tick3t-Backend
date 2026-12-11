@@ -488,6 +488,7 @@ model Payment {
   user      User  @relation(fields: [userId], references: [id])
   recipient User? @relation("PaymentRecipient", fields: [recipientId], references: [id])
 
+  retailVoucher RetailVoucherEntitlement?
   giftCheckoutKey GiftCheckoutKey?
   giftCard GiftCard?
 
@@ -953,6 +954,7 @@ model MerchantGiftProduct {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
   merchant Merchant @relation(fields: [merchantId], references: [id])
+  voucherEntitlements RetailVoucherEntitlement[]
   @@index([merchantId, status])
   @@index([status, kind])
   @@map("merchant_gift_products")
@@ -1045,4 +1047,23 @@ model GiftCheckoutKey {
   payment Payment @relation(fields: [paymentId], references: [id], onDelete: Restrict)
   @@id([userId, key])
   @@map("gift_checkout_keys")
+}
+
+
+model RetailVoucherEntitlement {
+  id String @id @default(cuid())
+  productId String
+  paymentId String? @unique
+  purchaserId String
+  recipientEmail String
+  ownerId String?
+  productSnapshot Json
+  kind MerchantGiftProductKind
+  createdAt DateTime @default(now())
+  redeemedAt DateTime?
+  product MerchantGiftProduct @relation(fields:[productId], references:[id], onDelete:Restrict)
+  payment Payment? @relation(fields:[paymentId], references:[id], onDelete:Restrict)
+  @@index([ownerId])
+  @@index([recipientEmail])
+  @@map("retail_voucher_entitlements")
 }
