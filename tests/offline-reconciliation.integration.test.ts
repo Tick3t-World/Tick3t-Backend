@@ -6,6 +6,7 @@ import { signQrPayload, generateQrSecret } from '../src/lib/qrcode';
 import { hashAdmissionCredential } from '../src/lib/offline-manifest';
 import { signOfflineManifest } from '../src/lib/offline-signing';
 import { offlineScanBytes } from '../src/lib/offline-reconciliation';
+import { listOfflineConflicts, resolveOfflineConflict } from '../src/services/offline-review.service';
 import { reconcileOfflineScan } from '../src/services/offline-reconciliation.service';
 
 test('concurrent offline claims produce one confirmation and durable retry receipts', async()=>{
@@ -39,8 +40,26 @@ test('concurrent offline claims produce one confirmation and durable retry recei
     assert.equal((await b()).id,results[1].id);
     assert.equal(await prisma.scanLog.count({where:{eventId,result:'valid'}}),1);
     assert.equal((await prisma.ticket.findUniqueOrThrow({where:{id:ticket.id}})).status,'used');
+    const conflict=results.find(r=>r.outcome==='conflict')!;
+    const outsider=await prisma.user.create({data:{email:randomUUID()+'@example.test'}});
+    try {
+      await prisma.eventStaff.create({data:{eventId,userId:outsider.id,role:'validator'}});
+      await assert.rejects(()=>listOfflineConflicts(event.id,outsider.id),{statusCode:403});
+      await assert.rejects(()=>resolveOfflineConflict(event.id,outsider.id,conflict.id,'denied','Unauthorized review'),{statusCode:403});
+      await prisma.eventStaff.update({where:{eventId_userId:{eventId:event.id,userId:outsider.id}},data:{role:'supervisor'}});
+      assert.equal((await listOfflineConflicts(event.id,outsider.id)).items.length,1);
+      const review=await resolveOfflineConflict(event.id,outsider.id,conflict.id,'acknowledged','Duplicate admission investigated');
+      assert.equal(review.reviewerId,outsider.id);
+      await assert.rejects(()=>resolveOfflineConflict(event.id,user.id,conflict.id,'denied','Second review attempt'),{statusCode:409});
+      assert.equal((await prisma.offlineScanReceipt.findUniqueOrThrow({where:{id:conflict.id}})).outcome,'conflict');
+      assert.equal((await prisma.ticket.findUniqueOrThrow({where:{id:ticket.id}})).status,'used');
+    } finally {
+      await prisma.eventStaff.deleteMany({where:{eventId:event.id,userId:outsider.id}});
+      await prisma.user.delete({where:{id:outsider.id}});
+    }
   }finally{
     if(eventId){
+      await prisma.offlineConflictReview.deleteMany({where:{receipt:{manifest:{device:{staff:{eventId}}}}}});
       await prisma.offlineScanReceipt.deleteMany({where:{manifest:{device:{staff:{eventId}}}}});
       await prisma.offlineManifestAudit.deleteMany({where:{device:{staff:{eventId}}}});
       await prisma.offlineDevice.deleteMany({where:{staff:{eventId}}});
