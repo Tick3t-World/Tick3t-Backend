@@ -2,6 +2,7 @@ import { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { authenticate } from '../../middleware/authenticate';
 import { requireRole } from '../../middleware/requireRole';
+import { listMerchantsForAdmin, changeMerchantStatus } from '../../services/merchant.service';
 import * as adminService from '../../services/admin.service';
 import * as payoutService from '../../services/payout.service';
 
@@ -9,6 +10,12 @@ export default async function adminRoutes(fastify: FastifyInstance) {
   fastify.addHook('preHandler', async (request, reply) => {
     await authenticate(request, reply);
     if (!reply.sent) await requireRole('admin')(request, reply);
+  });
+
+  fastify.get('/merchants', async request => listMerchantsForAdmin(request.user!.sub, request.query));
+  fastify.patch('/merchants/:id/status', async request => {
+    const {id}=z.object({id:z.string().min(1).max(128)}).strict().parse(request.params);
+    return changeMerchantStatus(request.user!.sub,id,request.body);
   });
 
   // GET /admin/stats
