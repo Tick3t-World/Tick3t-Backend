@@ -279,7 +279,8 @@ export async function confirmGiftFunding(paymentId: string, evidence: unknown) {
     if (!card.ownerId && !card.revokedAt && (!card.expiresAt || card.expiresAt > new Date())) {
       const { giftReceivedTemplate } = await import('../lib/email');
       const { dispatchGiftNotification } = await import('../lib/queue');
-      await dispatchGiftNotification(card.id, { to: card.recipientEmail, ...giftReceivedTemplate({ currency: card.currency, amountMinor: card.originalMinor, message: card.message }) });
+      const delivery = await dispatchGiftNotification(card.id, { to: card.recipientEmail, ...giftReceivedTemplate({ currency: card.currency, amountMinor: card.originalMinor, message: card.message }) });
+      if (!delivery.queued) console.warn('Initial gift notification queue unavailable', gift.id);
     }
   } catch {
     // Purchaser resend and verified recipient recovery remain available.
