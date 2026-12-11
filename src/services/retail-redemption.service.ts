@@ -62,3 +62,13 @@ export async function approveRetailRedemption(customerId:string,id:string){
   return {id,status:'completed',amountMinor:request.amountMinor,currency:request.currency};
  },{isolationLevel:'Serializable'});
 }
+
+
+export async function getRetailRequestStatus(cashierId:string,id:string){
+ return prisma.$transaction(async tx=>{
+  const request=await tx.retailGiftRedemption.findFirst({where:{id,cashierId}});
+  if(!request)throw denied();
+  await requireMerchantBranchAccess(tx,cashierId,request.merchantId,request.branchId);
+  return {id:request.id,status:request.status==='pending'&&request.expiresAt<=new Date()?'expired':request.status,amountMinor:request.amountMinor,currency:request.currency,expiresAt:request.expiresAt,completedAt:request.completedAt};
+ },{isolationLevel:'RepeatableRead'});
+}
