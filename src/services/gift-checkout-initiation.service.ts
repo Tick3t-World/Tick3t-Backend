@@ -51,3 +51,12 @@ export async function listRetailCheckoutHistory(userId:string,page:number){
  const rows=await prisma.payment.findMany({where:{userId,giftCheckoutKey:{isNot:null}},select:{id:true,status:true,amount:true,currency:true,createdAt:true,giftCard:{select:{id:true}},retailVoucher:{select:{id:true}}},orderBy:[{createdAt:'desc'},{id:'desc'}],skip:(page-1)*25,take:26});
  return {items:rows.slice(0,25).map(p=>({paymentId:p.id,status:p.status,amountMinor:Number(p.amount.mul(100).toString()),currency:p.currency,createdAt:p.createdAt,fulfillmentStatus:p.giftCard||p.retailVoucher?'issued':p.status==='completed'?'reconciliation_required':'not_issued'})),page,hasMore:rows.length>25};
 }
+
+
+// Recover an interrupted preparation using the original purchaser-scoped key.
+export async function recoverRetailCheckout(userId:string,key:string){
+ if(!/^[a-zA-Z0-9_-]{16,128}$/.test(key))throw Object.assign(new Error('Invalid checkout key'),{statusCode:400});
+ const record=await prisma.giftCheckoutKey.findUnique({where:{userId_key:{userId,key}},select:{paymentId:true}});
+ if(!record)throw Object.assign(new Error('Checkout unavailable'),{statusCode:404});
+ return getRetailCheckoutStatus(userId,record.paymentId);
+}
