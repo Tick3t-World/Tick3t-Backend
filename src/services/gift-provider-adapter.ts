@@ -1,3 +1,4 @@
+import {issuePaidRetailVoucher} from './retail-voucher.service';
 import prisma from '../lib/prisma';
 import {verifyPaynowWebhook} from '../lib/paynow';
 import {config} from '../config';
@@ -20,5 +21,9 @@ export async function confirmPaynowGiftCallback(paymentId:string,body:Record<str
  if(!payment||payment.paymentMethod!=='paynow_zw'||payment.currency!=='USD'||!payment.providerReference||payment.providerReference!==body.reference)throw new Error('Gift payment mismatch');
  // Test integration must explicitly identify the provider account as USD.
  if(process.env.GIFT_PAYNOW_TEST_CURRENCY!=='USD')throw new Error('Provider currency not configured');
- return confirmGiftFunding(paymentId,{reference:body.reference,currency:'USD',amountMinor:parseGiftProviderAmount(body.amount),status:'paid'});
+ const evidence={reference:body.reference,currency:'USD',amountMinor:parseGiftProviderAmount(body.amount),status:'paid'};
+ const meta=payment.metadataJson as {type?:string}|null;
+ if(meta?.type==='retail_voucher')return issuePaidRetailVoucher(paymentId,evidence);
+ if(meta?.type!=='gift_card')throw new Error('Unsupported gift payment type');
+ return confirmGiftFunding(paymentId,evidence);
 }
