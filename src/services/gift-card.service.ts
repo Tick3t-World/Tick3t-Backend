@@ -9,10 +9,10 @@ const unavailable = () => Object.assign(new Error('Gift code is invalid or unava
 export async function getGiftWallet(userId: string) {
   const [received, sent] = await Promise.all([
     prisma.giftCard.findMany({ where: { ownerId: userId }, orderBy: { createdAt: 'desc' }, take: 100,
-      select: { id: true, currency: true, originalMinor: true, balanceMinor: true, scope: true, organizerId: true, eventId: true, design: true, message: true, createdAt: true, expiresAt: true, revokedAt: true,
+      select: { id: true, currency: true, originalMinor: true, balanceMinor: true, scope: true, merchantRestrictions: { select: { merchant: { select: { id: true, displayName: true, status: true } } } }, organizerId: true, eventId: true, design: true, message: true, createdAt: true, expiresAt: true, revokedAt: true,
         entries: { orderBy: { createdAt: 'desc' }, take: 50, select: { id: true, deltaMinor: true, kind: true, createdAt: true } } } }),
     prisma.giftCard.findMany({ where: { purchaserId: userId }, orderBy: { createdAt: 'desc' }, take: 100,
-      select: { id: true, recipientEmail: true, ownerId: true, currency: true, originalMinor: true, scope: true, design: true, createdAt: true, expiresAt: true, revokedAt: true, notificationSubmittedAt: true, notificationFailedAt: true } }),
+      select: { id: true, recipientEmail: true, ownerId: true, currency: true, originalMinor: true, scope: true, merchantRestrictions: { select: { merchant: { select: { id: true, displayName: true, status: true } } } }, design: true, createdAt: true, expiresAt: true, revokedAt: true, notificationSubmittedAt: true, notificationFailedAt: true } }),
   ]);
   return { received, sent: sent.map(({ ownerId, ...gift }) => ({ ...gift, claimed: ownerId !== null })) };
 }
@@ -108,7 +108,7 @@ export async function listUnclaimedGifts(userId: string) {
   if (!user?.emailVerifiedAt) return [];
   return prisma.giftCard.findMany({
     where: { recipientEmail: { equals: user.email, mode: 'insensitive' }, ownerId: null, revokedAt: null, OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }] },
-    select: { id: true, currency: true, originalMinor: true, design: true, message: true, createdAt: true, expiresAt: true },
+    select: { id: true, currency: true, originalMinor: true, scope: true, merchantRestrictions: { select: { merchant: { select: { id: true, displayName: true, status: true } } } }, design: true, message: true, createdAt: true, expiresAt: true },
     orderBy: { createdAt: 'desc' }, take: 100,
   });
 }
