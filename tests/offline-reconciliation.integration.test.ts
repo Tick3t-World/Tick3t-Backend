@@ -29,6 +29,7 @@ test('concurrent offline claims produce one confirmation and durable retry recei
       const now=Date.now(),manifestId=randomUUID();
       const envelope=signOfflineManifest({version:1,manifestId,eventId,staffId:staff.id,deviceId:device.id,issuedAt:now-1000,expiresAt:now+60000,credentialHashes:[hash]},'test',server.privateKey);
       await prisma.offlineManifestAudit.create({data:{id:manifestId,deviceId:device.id,keyId:'test',envelopeHash:createHash('sha256').update(JSON.stringify(envelope)).digest('hex'),credentialCount:1,issuedAt:new Date(now-1000),expiresAt:new Date(now+60000)}});
+      await prisma.offlineManifestCredential.create({data:{manifestId,credentialHash:hash,ticketId:ticket.id}});
       const input={manifestId,clientScanId:randomUUID(),credentialHash:hash,capturedAt:now};
       const scan={...input,signature:sign(null,offlineScanBytes(input),key.privateKey).toString('base64url')};
       return ()=>reconcileOfflineScan(user.id,manifestId,envelope,scan,keys);
@@ -61,6 +62,7 @@ test('concurrent offline claims produce one confirmation and durable retry recei
     if(eventId){
       await prisma.offlineConflictReview.deleteMany({where:{receipt:{manifest:{device:{staff:{eventId}}}}}});
       await prisma.offlineScanReceipt.deleteMany({where:{manifest:{device:{staff:{eventId}}}}});
+      await prisma.offlineManifestCredential.deleteMany({where:{manifest:{device:{staff:{eventId}}}}});
       await prisma.offlineManifestAudit.deleteMany({where:{device:{staff:{eventId}}}});
       await prisma.offlineDevice.deleteMany({where:{staff:{eventId}}});
       await prisma.scanLog.deleteMany({where:{eventId}});
