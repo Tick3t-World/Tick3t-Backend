@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { authenticate } from '../../middleware/authenticate';
 import { registerOfflineDevice, createDeviceChallenge, revokeOfflineDevice } from '../../services/offline-device.service';
 import { issueOfflineManifest } from '../../services/offline-manifest.service';
-import { listOfflineConflicts } from '../../services/offline-review.service';
+import { listOfflineConflicts, resolveOfflineConflict } from '../../services/offline-review.service';
 import { reconcileOfflineScan } from '../../services/offline-reconciliation.service';
 import { offlineScanSchema } from '../../lib/offline-reconciliation';
 import { loadOfflineSigningKey } from '../../lib/offline-signing';
@@ -58,6 +58,11 @@ export default async function offlineRoutes(app: FastifyInstance) {
     const {eventId}=z.object({eventId:z.string().min(1).max(128)}).parse(request.params);
     const query=z.object({limit:z.coerce.number().int().min(1).max(100).default(50),cursor:z.string().max(128).optional()}).parse(request.query);
     return listOfflineConflicts(eventId,request.user!.sub,query.limit,query.cursor);
+  });
+  app.post('/events/:eventId/conflicts/:receiptId/review',async(request,reply)=>{
+    const {eventId,receiptId}=z.object({eventId:z.string().min(1).max(128),receiptId:z.string().min(1).max(128)}).parse(request.params);
+    const body=z.object({decision:z.enum(['acknowledged','escalated','denied']),notes:z.string().trim().min(5).max(1000)}).strict().parse(request.body);
+    return reply.code(201).send(await resolveOfflineConflict(eventId,request.user!.sub,receiptId,body.decision,body.notes));
   });
   app.post('/devices/revoke',async request=>{
     const body=scope.parse(request.body);
