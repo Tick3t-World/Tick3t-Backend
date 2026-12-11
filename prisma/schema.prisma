@@ -759,7 +759,19 @@ model OfflineScanReceipt {
   reason String?
   ticketId String?
   manifest OfflineManifestAudit @relation(fields: [manifestId], references: [id], onDelete: Restrict)
+  review OfflineConflictReview?
   @@unique([manifestId, clientScanId])
   @@index([ticketId])
   @@map("offline_scan_receipts")
+}
+
+model OfflineConflictReview {
+  id String @id @default(cuid())
+  receiptId String @unique
+  reviewerId String
+  decision String
+  notes String
+  createdAt DateTime @default(now())
+  receipt OfflineScanReceipt @relation(fields: [receiptId], references: [id], onDelete: Restrict)
+  @@map("offline_conflict_reviews")
 }
