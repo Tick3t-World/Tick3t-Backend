@@ -2,6 +2,7 @@ import { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { authenticate } from '../../middleware/authenticate';
 import { registerOfflineDevice, createDeviceChallenge, revokeOfflineDevice } from '../../services/offline-device.service';
+import { issueRestartGrant } from '../../services/offline-restart.service';
 import { issueOfflineManifest } from '../../services/offline-manifest.service';
 import { listOfflineConflicts, resolveOfflineConflict } from '../../services/offline-review.service';
 import { reconcileOfflineScan } from '../../services/offline-reconciliation.service';
@@ -32,6 +33,14 @@ export default async function offlineRoutes(app: FastifyInstance) {
     if(!pem || !keyId) return reply.code(503).send({error:'Offline signing unavailable'});
     const {privateKey}=loadOfflineSigningKey(pem);
     return issueOfflineManifest({...body,userId:request.user!.sub},{privateKey,keyId},{challengeId:body.challengeId,signature:body.signature});
+  });
+  app.post('/restart-grants',async(request,reply)=>{
+    if(process.env.VOUCH_OFFLINE_RESTART_ENABLED!=='true')return reply.code(503).send({error:'Offline restart unavailable'});
+    const body=scope.extend({manifestId:z.string().uuid(),challengeId:z.string().min(1).max(128),signature:z.string().regex(/^[A-Za-z0-9_-]{86}$/)}).strict().parse(request.body);
+    const pem=process.env.VOUCH_OFFLINE_PRIVATE_KEY,keyId=process.env.VOUCH_OFFLINE_KEY_ID;
+    if(!pem||!keyId)return reply.code(503).send({error:'Offline signing unavailable'});
+    const {privateKey}=loadOfflineSigningKey(pem);
+    return issueRestartGrant({...body,userId:request.user!.sub},{challengeId:body.challengeId,signature:body.signature},{privateKey,keyId});
   });
   app.post('/reconcile',{bodyLimit:12*1024*1024},async(request,reply)=>{
     const body=z.object({
