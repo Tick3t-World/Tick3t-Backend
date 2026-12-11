@@ -1,3 +1,4 @@
+import {prepareGiftCheckoutRecord} from '../../services/gift-checkout-initiation.service';
 import {createRetailVoucherToken} from '../../services/retail-voucher-token.service';
 import {requestVoucherRedemption,approveVoucherRequest,declineVoucherRequest,listPendingVoucherRequests,getVoucherRequestStatus} from '../../services/retail-voucher-redemption.service';
 import {claimPaidRetailVoucher,listRetailVoucherWallet} from '../../services/retail-voucher.service';
@@ -53,6 +54,12 @@ export default async function giftRoutes(app: FastifyInstance) {
   app.post('/retail-vouchers/requests/:id/decline',{config:{rateLimit:{max:10,timeWindow:'1 minute'}}},async request=>declineVoucherRequest(request.user!.sub,voucherIdParams.parse(request.params).id));
   app.get('/retail-vouchers/wallet',{config:{rateLimit:{max:30,timeWindow:'1 minute'}}},async request=>listRetailVoucherWallet(request.user!.sub));
   app.post('/retail-vouchers/received/:id/claim',{config:{rateLimit:{max:10,timeWindow:'1 minute'}}},async request=>claimPaidRetailVoucher(request.user!.sub,z.object({id:z.string().min(1).max(128)}).strict().parse(request.params).id));
+  app.post('/retail-checkout/prepare',{config:{rateLimit:{max:10,timeWindow:'1 minute'}}},async (request,reply)=>{
+    if(process.env.NODE_ENV!=='test'||process.env.GIFT_FUNDING_TEST_ENABLED!=='true'||process.env.GIFT_PAYNOW_TEST_CURRENCY!=='USD')return reply.code(503).send({error:'Gift funding unavailable'});
+    const input=z.object({kind:z.enum(['multi_store','branded','paid_voucher']),key:z.string().min(16).max(128),purchase:z.unknown()}).strict().parse(request.body);
+    const record=await prepareGiftCheckoutRecord(request.user!.sub,input.purchase,input.key,input.kind);
+    return {paymentId:record.paymentId,amountMinor:record.amountMinor,currency:record.currency,reused:record.reused,checkoutAvailable:false};
+  });
   app.get('/retail-merchants', async request=>listGiftMerchants(request.query));
   app.post('/multi-store/quote',{config:{rateLimit:{max:10,timeWindow:'1 minute'}}},async request=>quoteMultiStoreGift(request.body));
   app.post('/vouchers/preview', { config: { rateLimit: { max: 10, timeWindow: '1 minute' } } }, async request => previewVoucher(request.user!.sub, request.body));
