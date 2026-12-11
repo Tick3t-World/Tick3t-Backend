@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from 'crypto';
 import { z } from 'zod';
 import { Prisma } from '@prisma/client';
+import { validateGiftPaymentConfirmation } from './gift-payment-verification';
 import prisma from '../lib/prisma';
 
 const unavailable = () => Object.assign(new Error('Gift code is invalid or unavailable'), { statusCode: 400 });
@@ -245,4 +246,31 @@ export async function resendGiftNotification(userId: string, giftId: string) {
   const { giftReceivedTemplate, sendEmail } = await import('../lib/email');
   await sendEmail({ to: card.recipientEmail, ...giftReceivedTemplate({ currency: card.currency, amountMinor: card.originalMinor, message: card.message }) });
   return { status: 'submitted' };
+}
+
+
+// Trusted provider adapter entry point only. Evidence must already be authenticated.
+// No HTTP route may accept raw customer evidence for this operation.
+export async function confirmGiftFunding(paymentId: string, evidence: unknown) {
+  const payment = await prisma.payment.findUnique({ where: { id: paymentId } });
+  if (!payment || !payment.providerReference || !['pending', 'completed'].includes(payment.status)) throw unavailable();
+  giftMetadata.parse(payment.metadataJson);
+  validateGiftPaymentConfirmation({
+    reference: payment.providerReference,
+    currency: payment.currency,
+    amountMinor: Number(payment.amount.mul(100).toString()),
+  }, evidence);
+  if (payment.status === 'pending') {
+    const updated = await prisma.payment.updateMany({
+      where: { id: payment.id, status: 'pending', providerReference: payment.providerReference, amount: payment.amount, currency: payment.currency },
+      data: { status: 'completed' },
+    });
+    if (!updated.count) {
+      const fresh = await prisma.payment.findUnique({ where: { id: payment.id } });
+      if (fresh?.status !== 'completed' || fresh.providerReference !== payment.providerReference || !fresh.amount.equals(payment.amount) || fresh.currency !== payment.currency) throw unavailable();
+    }
+  }
+  // Retrying verified evidence also repairs a crash between confirmation and issuance.
+  const gift = await issueVerifiedGift(payment.id);
+  return { giftId: gift.id, status: 'issued' };
 }
