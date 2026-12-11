@@ -2,8 +2,8 @@ import { createHash } from 'crypto';
 import { Prisma } from '@prisma/client';
 import { z } from 'zod';
 import prisma from '../lib/prisma';
-import { debitGiftInTransaction } from './gift-card.service';
-import { calculateVoucherDiscount, consumeVoucherInTransaction } from './voucher.service';
+import { debitGiftInTransaction, previewGiftSpend } from './gift-card.service';
+import { calculateVoucherDiscount, consumeVoucherInTransaction, previewVoucher } from './voucher.service';
 import { issueTicketsInTransaction } from './ticket.service';
 import { calculateFeeBreakdown } from './payout.service';
 
@@ -71,4 +71,31 @@ export async function completeCoveredCheckout(userId: string, raw: unknown) {
     }
   }
   throw unavailable();
+}
+
+
+const previewSchema = z.object({
+  eventId: z.string().min(1).max(128),
+  ticketTierId: z.string().min(1).max(128),
+  quantity: z.number().int().min(1).max(10),
+  giftId: z.string().min(1).max(128).optional(),
+  voucherCode: z.string().trim().min(4).max(128).optional(),
+}).strict().refine(v => !!v.giftId || !!v.voucherCode);
+
+export async function previewCombinedCheckout(userId: string, raw: unknown) {
+  const { giftId, voucherCode, ...selection } = previewSchema.parse(raw);
+  const [gift, voucher] = await Promise.all([
+    giftId ? previewGiftSpend(userId, { ...selection, giftId }) : null,
+    voucherCode ? previewVoucher(userId, { ...selection, code: voucherCode }) : null,
+  ]);
+  if (!gift && !voucher) throw unavailable();
+  if (gift && voucher && (gift.currency !== voucher.currency || gift.subtotalMinor !== voucher.subtotalMinor)) throw unavailable();
+  const subtotalMinor = (gift ?? voucher)!.subtotalMinor;
+  const currency = (gift ?? voucher)!.currency;
+  const discountMinor = voucher?.discountMinor ?? 0;
+  const giftAppliedMinor = Math.min(gift?.appliedMinor ?? 0, subtotalMinor - discountMinor);
+  return { currency, subtotalMinor, discountMinor, giftAppliedMinor,
+    remainingDueMinor: subtotalMinor - discountMinor - giftAppliedMinor,
+    projectedBalanceMinor: gift ? gift.projectedBalanceMinor + gift.appliedMinor - giftAppliedMinor : null,
+    previewOnly: true, checkoutAvailable: false };
 }
