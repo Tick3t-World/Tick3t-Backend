@@ -11,11 +11,18 @@ export async function uploadMerchantArtwork(userId:string,merchantId:string,byte
  const {cloudName,apiKey,apiSecret}=config.cloudinary;
  if(!cloudName||!apiKey||!apiSecret)throw Object.assign(new Error('Artwork storage unavailable'),{statusCode:503});
  cloudinary.config({cloud_name:cloudName,api_key:apiKey,api_secret:apiSecret,secure:true});
- return new Promise<{publicId:string;url:string}>((resolve,reject)=>{
+ const uploaded=await new Promise<{publicId:string;url:string}>((resolve,reject)=>{
   const stream=cloudinary.uploader.upload_stream({resource_type:'image',folder:'tick3t/merchants/'+merchantId,allowed_formats:['png','jpg','jpeg'],format:'png',transformation:[{width:1600,height:1600,crop:'limit'}],overwrite:false},(error,result)=>{
    if(error||!result)return reject(Object.assign(new Error('Artwork upload failed'),{statusCode:502}));
    resolve({publicId:result.public_id,url:result.secure_url});
   });
   stream.end(bytes);
  });
+ try {
+  return await prisma.$transaction(async tx=>{
+   const current=await tx.merchantMember.findUnique({where:{merchantId_userId:{merchantId,userId}},include:{merchant:true}});
+   if(!current?.active||current.role!=='owner'||current.merchant.status==='suspended')throw Object.assign(new Error('Merchant access denied'),{statusCode:403});
+   return tx.merchantArtwork.create({data:{merchantId,...uploaded},select:{id:true,url:true,createdAt:true}});
+  },{isolationLevel:'Serializable'});
+ } catch(error){await cloudinary.uploader.destroy(uploaded.publicId,{resource_type:'image'}).catch(()=>{});throw error;}
 }
