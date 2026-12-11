@@ -5,9 +5,26 @@ import { requireRole } from '../../middleware/requireRole';
 import * as userService from '../../services/user.service';
 import * as eventService from '../../services/event.service';
 import * as paymentService from '../../services/payment.service';
+import { createOrganizerVoucher, listOrganizerVouchers, disableOrganizerVoucher } from '../../services/voucher.service';
 
 export default async function organizerRoutes(fastify: FastifyInstance) {
   fastify.addHook('preHandler', authenticate);
+
+  // Voucher management is scoped to the authenticated organizer, never a client-supplied owner.
+  fastify.get('/me/vouchers', { preHandler: requireRole('organizer', 'admin') }, async (request, reply) => {
+    reply.header('Cache-Control', 'private, no-store');
+    return { vouchers: await listOrganizerVouchers(request.user!.sub) };
+  });
+  fastify.post('/me/vouchers', { preHandler: requireRole('organizer', 'admin'), config: { rateLimit: { max: 10, timeWindow: '1 minute' } } }, async (request, reply) => {
+    reply.header('Cache-Control', 'private, no-store');
+    const voucher = await createOrganizerVoucher(request.user!.sub, request.body);
+    return reply.status(201).send(voucher);
+  });
+  fastify.post('/me/vouchers/:id/disable', { preHandler: requireRole('organizer', 'admin') }, async (request, reply) => {
+    reply.header('Cache-Control', 'private, no-store');
+    const { id } = z.object({ id: z.string().min(1).max(128) }).parse(request.params);
+    return disableOrganizerVoucher(request.user!.sub, id);
+  });
 
   // POST /organizers/apply
   fastify.post('/apply', async (request, reply) => {
