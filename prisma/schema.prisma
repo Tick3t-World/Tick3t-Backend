@@ -517,6 +517,8 @@ model EventStaff {
   event Event @relation(fields: [eventId], references: [id], onDelete: Cascade)
   user  User  @relation(fields: [userId], references: [id])
 
+  offlineDevices OfflineDevice[]
+
   @@unique([eventId, userId])
   @@index([eventId])
   @@map("event_staff")
@@ -705,4 +707,42 @@ model Notification {
 
   @@index([userId, readAt])
   @@map("notifications")
+}
+
+model OfflineDevice {
+  id String @id @default(cuid())
+  staffId String
+  publicKeyPem String
+  keyFingerprint String
+  createdAt DateTime @default(now())
+  revokedAt DateTime?
+  staff EventStaff @relation(fields: [staffId], references: [id], onDelete: Restrict)
+  challenges OfflineDeviceChallenge[]
+  manifests OfflineManifestAudit[]
+  @@unique([staffId, keyFingerprint])
+  @@map("offline_devices")
+}
+
+model OfflineDeviceChallenge {
+  id String @id @default(cuid())
+  deviceId String
+  nonce String @unique
+  expiresAt DateTime
+  consumedAt DateTime?
+  device OfflineDevice @relation(fields: [deviceId], references: [id], onDelete: Restrict)
+  @@index([deviceId, expiresAt])
+  @@map("offline_device_challenges")
+}
+
+model OfflineManifestAudit {
+  id String @id
+  deviceId String
+  keyId String
+  envelopeHash String
+  credentialCount Int
+  issuedAt DateTime
+  expiresAt DateTime
+  device OfflineDevice @relation(fields: [deviceId], references: [id], onDelete: Restrict)
+  @@index([deviceId, expiresAt])
+  @@map("offline_manifest_audits")
 }
