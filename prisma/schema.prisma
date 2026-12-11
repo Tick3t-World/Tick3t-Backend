@@ -750,6 +750,7 @@ model GiftCard {
   notificationSubmittedAt DateTime?
   notificationFailedAt DateTime?
   retailRedemptions RetailGiftRedemption[]
+  brandedProductSnapshot Json?
   merchantRestrictions GiftMerchantRestriction[]
   entries GiftCardEntry[]
   payment Payment @relation(fields: [paymentId], references: [id], onDelete: Restrict, onUpdate: NoAction)
