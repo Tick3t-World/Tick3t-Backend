@@ -197,3 +197,8 @@ export async function listMerchantStaff(ownerId:string,merchantId:string) {
   return {members,invitations};
  },{isolationLevel:'RepeatableRead'});
 }
+
+
+export async function listRetailStaffOutlets(userId:string){
+ return prisma.merchantBranch.findMany({where:{active:true,merchant:{status:'verified',members:{some:{userId,active:true}},retailFeePolicy:{isNot:null}},OR:[{merchant:{members:{some:{userId,active:true,role:'owner'}}}},{staffAssignments:{some:{member:{userId,active:true}}}}]},select:{id:true,name:true,merchant:{select:{id:true,displayName:true}}},orderBy:[{name:'asc'},{id:'asc'}],take:100});
+}
