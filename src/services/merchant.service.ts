@@ -34,7 +34,7 @@ export async function listMerchantBranches(userId:string,merchantId:string) {
  return prisma.$transaction(async tx=>{
   const member=await tx.merchantMember.findUnique({where:{merchantId_userId:{merchantId,userId}},include:{merchant:true}});
   if(!member?.active || member.role==='cashier' || member.merchant.status==='suspended') throw forbidden();
-  return tx.merchantBranch.findMany({where:{merchantId},orderBy:{createdAt:'desc'},take:100});
+  return tx.merchantBranch.findMany({where:{merchantId,...(member.role==='owner'?{}:{staffAssignments:{some:{memberId:member.id,merchantId}}})},orderBy:{createdAt:'desc'},take:100});
  },{isolationLevel:'Serializable'});
 }
 
@@ -42,7 +42,7 @@ export async function createMerchantBranch(userId:string,merchantId:string,raw:u
  const data=branchInput.parse(raw);
  return prisma.$transaction(async tx=>{
   const member=await tx.merchantMember.findUnique({where:{merchantId_userId:{merchantId,userId}},include:{merchant:true}});
-  if(!member?.active || member.role==='cashier' || member.merchant.status==='suspended') throw forbidden();
+  if(!member?.active || member.role!=='owner' || member.merchant.status==='suspended') throw forbidden();
   return tx.merchantBranch.create({data:{...data,merchantId}});
  },{isolationLevel:'Serializable'});
 }
@@ -155,4 +155,14 @@ export async function changeMerchantStatus(adminId:string,merchantId:string,raw:
   if(input.status==='suspended')await tx.merchantStaffInvitation.updateMany({where:{merchantId,acceptedAt:null,revokedAt:null},data:{revokedAt:new Date()}});
   return {id:merchantId,status:input.status};
  },{isolationLevel:'Serializable'});
+}
+
+
+// Use inside the same transaction as any future monetary redemption.
+export async function requireMerchantBranchAccess(tx: import('@prisma/client').Prisma.TransactionClient,userId:string,merchantId:string,branchId:string) {
+ const member=await tx.merchantMember.findUnique({where:{merchantId_userId:{merchantId,userId}},include:{merchant:true}});
+ if(!member?.active||member.merchant.status!=='verified')throw forbidden();
+ const branch=await tx.merchantBranch.findFirst({where:{id:branchId,merchantId,active:true,...(member.role==='owner'?{}:{staffAssignments:{some:{memberId:member.id,merchantId}}})}});
+ if(!branch)throw forbidden();
+ return {memberId:member.id,role:member.role,merchantId,branchId};
 }
