@@ -101,3 +101,27 @@ export async function listUnclaimedGifts(userId: string) {
     orderBy: { createdAt: 'desc' }, take: 100,
   });
 }
+
+
+// Quote only: does not create a payment or reserve funds.
+// Provider adapters must revalidate this input before initiating payment.
+export const giftQuoteInput = z.object({
+  amountMinor: z.number().int().min(100).max(100000),
+  currency: z.literal('USD'),
+  recipientEmail: z.string().trim().email().max(254),
+  design: z.enum(['Signature', 'Celebrate', 'Night out']),
+  message: z.string().max(240).optional(),
+  scope: z.literal('universal'),
+}).strict();
+
+export function prepareGiftQuote(input: unknown) {
+  const gift = giftQuoteInput.parse(input);
+  return {
+    gift: { ...gift, recipientEmail: gift.recipientEmail.toLowerCase() },
+    giftValueMinor: gift.amountMinor,
+    currency: gift.currency,
+    paymentAvailable: false,
+    // Do not promise a final charge before provider fees and availability are known.
+    finalChargeMinor: null,
+  };
+}
