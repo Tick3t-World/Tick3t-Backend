@@ -1,4 +1,4 @@
-import { createHash } from 'crypto';
+import { createHash, randomBytes } from 'crypto';
 import { z } from 'zod';
 import prisma from '../lib/prisma';
 
@@ -38,4 +38,40 @@ export async function previewVoucher(userId: string, input: unknown) {
   const discountMinor = calculateVoucherDiscount(subtotalMinor, voucher.fixedMinor, voucher.percentageBps);
   if (discountMinor <= 0) throw unavailable();
   return { currency: tier.currency, subtotalMinor, discountMinor, totalMinor: subtotalMinor - discountMinor, expiresAt: voucher.expiresAt, previewOnly: true };
+}
+
+
+export const createVoucherInput = z.object({
+  eventId: z.string().min(1).max(128),
+  currency: z.string().regex(/^[A-Z]{3}$/),
+  fixedMinor: z.number().int().min(1).max(100000000).optional(),
+  percentageBps: z.number().int().min(1).max(10000).optional(),
+  startsAt: z.string().datetime(),
+  expiresAt: z.string().datetime(),
+  maxUses: z.number().int().min(1).max(10000),
+}).strict().refine(v => (v.fixedMinor === undefined) !== (v.percentageBps === undefined), { message: 'Choose one discount type' });
+
+export async function createOrganizerVoucher(organizerId: string, input: unknown) {
+  const data = createVoucherInput.parse(input);
+  const startsAt = new Date(data.startsAt), expiresAt = new Date(data.expiresAt);
+  if (expiresAt <= startsAt || expiresAt <= new Date()) throw Object.assign(new Error('Invalid validity period'), { statusCode: 400 });
+  const event = await prisma.event.findFirst({ where: { id: data.eventId, organizerId, status: 'published', startsAt: { gt: new Date() }, ticketTiers: { some: { currency: data.currency } } }, select: { id: true, startsAt: true } });
+  if (!event || expiresAt > event.startsAt) throw Object.assign(new Error('Event or validity period unavailable'), { statusCode: 400 });
+  const code = randomBytes(16).toString('hex');
+  const voucher = await prisma.promotionalVoucher.create({ data: {
+    codeHash: createHash('sha256').update(code).digest('hex'), organizerId, eventId: event.id, currency: data.currency,
+    fixedMinor: data.fixedMinor, percentageBps: data.percentageBps, startsAt, expiresAt, maxUses: data.maxUses,
+  }, select: { id: true } });
+  return { id: voucher.id, code };
+}
+
+export async function listOrganizerVouchers(organizerId: string) {
+  return prisma.promotionalVoucher.findMany({ where: { organizerId }, orderBy: { createdAt: 'desc' }, take: 100,
+    select: { id: true, eventId: true, currency: true, fixedMinor: true, percentageBps: true, startsAt: true, expiresAt: true, maxUses: true, uses: true, disabledAt: true, createdAt: true } });
+}
+
+export async function disableOrganizerVoucher(organizerId: string, id: string) {
+  const result = await prisma.promotionalVoucher.updateMany({ where: { id, organizerId, disabledAt: null }, data: { disabledAt: new Date() } });
+  if (!result.count) throw Object.assign(new Error('Voucher not found or already disabled'), { statusCode: 404 });
+  return { id, status: 'disabled' };
 }
