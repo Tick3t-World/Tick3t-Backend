@@ -1,3 +1,4 @@
+import {confirmPaynowGiftCallback} from './gift-provider-adapter';
 import { randomBytes } from 'crypto';
 import prisma from '../lib/prisma';
 import { initiatePaynowPayment, queryPaynowStatus, verifyPaynowWebhook } from '../lib/paynow';
@@ -234,10 +235,13 @@ export async function handlePaynowWebhook(body: Record<string, string>) {
       return { received: true };
     }
 
-    if (meta?.type === 'gift_card' || meta?.type === 'covered_checkout') {
-      // Dedicated provider fulfillment is not enabled yet.
+    if (meta?.type === 'gift_card') {
+      if(process.env.NODE_ENV==='test'&&process.env.GIFT_FUNDING_TEST_ENABLED==='true'&&status?.toLowerCase()==='paid'){
+        await confirmPaynowGiftCallback(payment.id,body);
+      }
       return { received: true };
     }
+    if (meta?.type === 'covered_checkout') return { received: true };
     if (payment.status === 'pending') {
       await fulfillTicketPurchase(payment).catch((err) => {
         console.error('[Webhook] Ticket fulfillment failed:', err.message);
