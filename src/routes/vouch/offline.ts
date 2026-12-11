@@ -6,6 +6,7 @@ import { issueOfflineManifest } from '../../services/offline-manifest.service';
 import { listOfflineConflicts, resolveOfflineConflict } from '../../services/offline-review.service';
 import { reconcileOfflineScan } from '../../services/offline-reconciliation.service';
 import { offlineScanSchema } from '../../lib/offline-reconciliation';
+import { loadOfflineVerificationKeys } from '../../lib/offline-trust';
 import { loadOfflineSigningKey } from '../../lib/offline-signing';
 
 export default async function offlineRoutes(app: FastifyInstance) {
@@ -37,11 +38,8 @@ export default async function offlineRoutes(app: FastifyInstance) {
       envelope:z.object({version:z.literal(1),keyId:z.string().max(64),payload:z.string().max(10000000),signature:z.string().length(86)}).strict(),
       scans:z.array(offlineScanSchema).min(1).max(100)
     }).strict().parse(request.body);
-    const pem=process.env.VOUCH_OFFLINE_PRIVATE_KEY;
-    const keyId=process.env.VOUCH_OFFLINE_KEY_ID;
-    if(!pem || !keyId) return reply.code(503).send({error:'Offline verification unavailable'});
-    const {publicKey}=loadOfflineSigningKey(pem);
-    const keys=new Map([[keyId,publicKey]]);
+    const keys=loadOfflineVerificationKeys(process.env);
+    if(!keys.size) return reply.code(503).send({error:'Offline verification unavailable'});
     const results=[];
     for(const scan of body.scans){
       try{
