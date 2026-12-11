@@ -1,5 +1,6 @@
 import { createHash, randomBytes } from 'crypto';
 import { z } from 'zod';
+import type { Prisma } from '@prisma/client';
 import prisma from '../lib/prisma';
 
 export const voucherPreviewInput = z.object({
@@ -74,4 +75,36 @@ export async function disableOrganizerVoucher(organizerId: string, id: string) {
   const result = await prisma.promotionalVoucher.updateMany({ where: { id, organizerId, disabledAt: null }, data: { disabledAt: new Date() } });
   if (!result.count) throw Object.assign(new Error('Voucher not found or already disabled'), { statusCode: 404 });
   return { id, status: 'disabled' };
+}
+
+
+// Internal only: invoke inside the same transaction as ticket issuance.
+export async function consumeVoucherInTransaction(tx: Prisma.TransactionClient, input: {
+  voucherId: string; userId: string; paymentId: string; eventId: string; organizerId: string;
+  currency: string; subtotalMinor: number; expectedDiscountMinor: number;
+}) {
+  const payment = await tx.payment.findFirst({ where: { id: input.paymentId, userId: input.userId, eventId: input.eventId, currency: input.currency, status: 'processing' } });
+  if (!payment) throw unavailable();
+  const prior = await tx.voucherRedemption.findUnique({ where: { paymentId: input.paymentId } });
+  if (prior) {
+    if (prior.voucherId !== input.voucherId || prior.userId !== input.userId || prior.discountMinor !== input.expectedDiscountMinor) throw unavailable();
+    return prior;
+  }
+  const voucher = await tx.promotionalVoucher.findUnique({ where: { id: input.voucherId } });
+  const now = new Date();
+  if (!voucher || voucher.disabledAt || voucher.startsAt > now || voucher.expiresAt <= now ||
+      voucher.currency !== input.currency || (voucher.eventId && voucher.eventId !== input.eventId) ||
+      (voucher.organizerId && voucher.organizerId !== input.organizerId)) throw unavailable();
+  const discount = calculateVoucherDiscount(input.subtotalMinor, voucher.fixedMinor, voucher.percentageBps);
+  if (discount <= 0 || discount !== input.expectedDiscountMinor) throw unavailable();
+  const updated = await tx.promotionalVoucher.updateMany({
+    where: { id: voucher.id, disabledAt: null, startsAt: { lte: now }, expiresAt: { gt: now },
+      maxUses: voucher.maxUses, uses: { lt: voucher.maxUses }, currency: voucher.currency,
+      fixedMinor: voucher.fixedMinor, percentageBps: voucher.percentageBps,
+      organizerId: voucher.organizerId, eventId: voucher.eventId },
+    data: { uses: { increment: 1 } },
+  });
+  if (updated.count !== 1) throw unavailable();
+  // Unique constraints reject duplicate account or payment use; the caller must roll back on error.
+  return tx.voucherRedemption.create({ data: { voucherId: voucher.id, userId: input.userId, paymentId: input.paymentId, discountMinor: discount } });
 }
