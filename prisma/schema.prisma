@@ -748,6 +748,7 @@ model GiftCard {
   revokedAt DateTime?
   notificationSubmittedAt DateTime?
   notificationFailedAt DateTime?
+  merchantRestrictions GiftMerchantRestriction[]
   entries GiftCardEntry[]
   payment Payment @relation(fields: [paymentId], references: [id], onDelete: Restrict, onUpdate: NoAction)
   purchaser User @relation("GiftPurchaser", fields: [purchaserId], references: [id], onDelete: Restrict, onUpdate: NoAction)
@@ -832,6 +833,7 @@ model Merchant {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
   artwork MerchantArtwork[]
+  giftRestrictions GiftMerchantRestriction[]
   giftProducts MerchantGiftProduct[]
   statusHistory MerchantStatusAudit[]
   invitations MerchantStaffInvitation[]
@@ -964,4 +966,15 @@ model MerchantArtwork {
   @@unique([id, merchantId])
   @@index([merchantId, createdAt])
   @@map("merchant_artwork")
+}
+
+
+model GiftMerchantRestriction {
+  giftCardId String
+  merchantId String
+  giftCard GiftCard @relation(fields: [giftCardId], references: [id], onDelete: Restrict)
+  merchant Merchant @relation(fields: [merchantId], references: [id], onDelete: Restrict)
+  @@id([giftCardId, merchantId])
+  @@index([merchantId])
+  @@map("gift_merchant_restrictions")
 }
