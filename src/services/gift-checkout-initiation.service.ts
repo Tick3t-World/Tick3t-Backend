@@ -60,3 +60,12 @@ export async function recoverRetailCheckout(userId:string,key:string){
  if(!record)throw Object.assign(new Error('Checkout unavailable'),{statusCode:404});
  return getRetailCheckoutStatus(userId,record.paymentId);
 }
+
+
+// Cancellation is intentionally limited to records already marked failed by a trusted
+// payment reconciliation process. Pending records may still receive a provider callback.
+export async function releaseFailedRetailCheckout(userId:string,key:string){
+ const status=await recoverRetailCheckout(userId,key);
+ if(status.status!=='failed'||status.fulfillmentStatus!=='not_issued')throw Object.assign(new Error('Checkout requires reconciliation before release'),{statusCode:409});
+ return {paymentId:status.paymentId,releaseAllowed:true};
+}
