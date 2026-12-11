@@ -488,6 +488,7 @@ model Payment {
   user      User  @relation(fields: [userId], references: [id])
   recipient User? @relation("PaymentRecipient", fields: [recipientId], references: [id])
 
+  giftCheckoutKey GiftCheckoutKey?
   giftCard GiftCard?
 
   voucherRedemption VoucherRedemption?
@@ -1031,4 +1032,16 @@ model MerchantRetailFeePolicy {
   updatedAt DateTime @updatedAt
   merchant Merchant @relation(fields: [merchantId], references: [id], onDelete: Restrict)
   @@map("merchant_retail_fee_policies")
+}
+
+
+model GiftCheckoutKey {
+  userId String
+  key String
+  fingerprint String
+  paymentId String @unique
+  createdAt DateTime @default(now())
+  payment Payment @relation(fields: [paymentId], references: [id], onDelete: Restrict)
+  @@id([userId, key])
+  @@map("gift_checkout_keys")
 }
