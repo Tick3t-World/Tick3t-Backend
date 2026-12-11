@@ -1,3 +1,4 @@
+import { getMerchantSettlementSummary } from '../../services/merchant-settlement.service';
 import { listRetailGiftProducts } from '../../services/merchant-catalogue.service';
 import { uploadMerchantArtwork, listMerchantArtwork } from '../../services/merchant-artwork.service';
 import { createMerchantProduct, listMerchantProducts, changeMerchantProductStatus, editMerchantProduct, duplicateMerchantProduct } from '../../services/merchant-products.service';
@@ -41,6 +42,7 @@ export default async function merchantRoutes(app: FastifyInstance) {
   if(file.file.truncated)return reply.code(413).send({error:'Image exceeds 2 MB'});
   return reply.code(201).send(await uploadMerchantArtwork(request.user!.sub,merchantId,bytes));
  });
+ app.get('/:merchantId/settlements/summary',async request=>getMerchantSettlementSummary(request.user!.sub,params.parse(request.params).merchantId));
  const productParams=z.object({merchantId:id,productId:id}).strict();
  app.get('/:merchantId/products',async request=>({products:await listMerchantProducts(request.user!.sub,params.parse(request.params).merchantId)}));
  app.post('/:merchantId/products',{config:{rateLimit:{max:30,timeWindow:'1 hour'}}},async (request,reply)=>reply.code(201).send(await createMerchantProduct(request.user!.sub,params.parse(request.params).merchantId,request.body)));
