@@ -172,6 +172,10 @@ export async function checkPaymentStatus(paymentId: string, userId: string) {
       return { status: 'completed' };
     }
 
+    // Gift payments must never fall through to ticket fulfillment.
+    if (meta?.type === 'gift_card' || meta?.type === 'covered_checkout') {
+      return { status: payment.status };
+    }
     // Primary ticket purchase
     const result = await fulfillTicketPurchase(payment);
     if (result === null) {
@@ -230,6 +234,10 @@ export async function handlePaynowWebhook(body: Record<string, string>) {
       return { received: true };
     }
 
+    if (meta?.type === 'gift_card' || meta?.type === 'covered_checkout') {
+      // Dedicated provider fulfillment is not enabled yet.
+      return { received: true };
+    }
     if (payment.status === 'pending') {
       await fulfillTicketPurchase(payment).catch((err) => {
         console.error('[Webhook] Ticket fulfillment failed:', err.message);
@@ -237,6 +245,7 @@ export async function handlePaynowWebhook(body: Record<string, string>) {
     }
   } else if (payment.status === 'pending' || payment.status === 'processing') {
     const meta = payment.metadataJson as any;
+    if (meta?.type === 'gift_card' || meta?.type === 'covered_checkout') return { received: true };
     await prisma.payment.update({ where: { id: payment.id }, data: { status: 'failed' } });
 
     // Release listing reservation for resale payments so the market is not blocked

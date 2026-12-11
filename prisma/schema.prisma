@@ -213,6 +213,11 @@ model User {
   waitlistEntries     WaitlistEntry[]
   notifications       Notification[]
 
+  giftsPurchased GiftCard[] @relation("GiftPurchaser")
+  giftsOwned GiftCard[] @relation("GiftOwner")
+
+  voucherRedemptions VoucherRedemption[]
+
   @@map("users")
 }
 
@@ -258,6 +263,10 @@ model OrganizerProfile {
 
   user   User    @relation(fields: [id], references: [id], onDelete: Cascade)
   events Event[]
+
+  giftCards GiftCard[]
+
+  promotionalVouchers PromotionalVoucher[]
 
   @@map("organizer_profiles")
 }
@@ -320,6 +329,10 @@ model Event {
   webhooks        Webhook[]
   reviews         EventReview[]
   waitlist        WaitlistEntry[]
+
+  giftCards GiftCard[]
+
+  promotionalVouchers PromotionalVoucher[]
 
   @@index([organizerId])
   @@index([status])
@@ -472,6 +485,10 @@ model Payment {
 
   user      User  @relation(fields: [userId], references: [id])
   recipient User? @relation("PaymentRecipient", fields: [recipientId], references: [id])
+
+  giftCard GiftCard?
+
+  voucherRedemption VoucherRedemption?
 
   @@index([userId])
   @@index([status])
@@ -705,4 +722,88 @@ model Notification {
 
   @@index([userId, readAt])
   @@map("notifications")
+}
+
+
+// Stored-value gifting. Amounts are integer minor units; issuance requires verified payment.
+model GiftCard {
+  id String @id @default(cuid())
+  paymentId String @unique
+  purchaserId String
+  recipientEmail String
+  ownerId String?
+  codeHash String @unique
+  currency String
+  originalMinor Int
+  balanceMinor Int
+  scope String
+  organizerId String?
+  eventId String?
+  design String
+  message String?
+  createdAt DateTime @default(now())
+  expiresAt DateTime?
+  revokedAt DateTime?
+  notificationSubmittedAt DateTime?
+  notificationFailedAt DateTime?
+  entries GiftCardEntry[]
+  payment Payment @relation(fields: [paymentId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  purchaser User @relation("GiftPurchaser", fields: [purchaserId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  owner User? @relation("GiftOwner", fields: [ownerId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  organizer OrganizerProfile? @relation(fields: [organizerId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  event Event? @relation(fields: [eventId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+
+  @@index([ownerId])
+  @@index([purchaserId])
+  @@map("gift_cards")
+}
+
+model GiftCardEntry {
+  id String @id @default(cuid())
+  giftCardId String
+  operationKey String @unique
+  deltaMinor Int
+  kind String
+  createdAt DateTime @default(now())
+  card GiftCard @relation(fields: [giftCardId], references: [id], onDelete: Restrict)
+  @@index([giftCardId, createdAt])
+  @@map("gift_card_entries")
+}
+
+
+// Promotional discounts are separate from stored-value gift cards.
+model PromotionalVoucher {
+  id String @id @default(cuid())
+  codeHash String @unique
+  currency String
+  fixedMinor Int?
+  percentageBps Int?
+  organizerId String?
+  eventId String?
+  startsAt DateTime
+  expiresAt DateTime
+  maxUses Int
+  uses Int @default(0)
+  disabledAt DateTime?
+  createdAt DateTime @default(now())
+  redemptions VoucherRedemption[]
+  organizer OrganizerProfile? @relation(fields: [organizerId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  event Event? @relation(fields: [eventId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+
+  @@map("promotional_vouchers")
+}
+
+model VoucherRedemption {
+  id String @id @default(cuid())
+  voucherId String
+  userId String
+  paymentId String @unique
+  discountMinor Int
+  createdAt DateTime @default(now())
+  voucher PromotionalVoucher @relation(fields: [voucherId], references: [id], onDelete: Restrict)
+  user User @relation(fields: [userId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  payment Payment @relation(fields: [paymentId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+
+  @@unique([voucherId, userId])
+  @@map("voucher_redemptions")
 }
