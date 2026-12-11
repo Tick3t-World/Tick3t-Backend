@@ -1,3 +1,4 @@
+import {listAdminRetailPayouts,reviewRetailPayout} from '../../services/merchant-retail-payout.service';
 import { getPlatformRetailReconciliation } from '../../services/merchant-settlement.service';
 import { configureMerchantFee } from '../../services/merchant-fee.service';
 import { FastifyInstance } from 'fastify';
@@ -14,6 +15,8 @@ export default async function adminRoutes(fastify: FastifyInstance) {
     if (!reply.sent) await requireRole('admin')(request, reply);
   });
 
+  fastify.get('/retail/payouts',async (request,reply)=>{reply.header('Cache-Control','private, no-store');return listAdminRetailPayouts(request.user!.sub,request.query);});
+  fastify.post('/retail/payouts/:id/review',{config:{rateLimit:{max:10,timeWindow:'1 minute'}}},async (request,reply)=>{reply.header('Cache-Control','private, no-store');return reviewRetailPayout(request.user!.sub,z.object({id:z.string().min(1).max(128)}).strict().parse(request.params).id,request.body);});
   fastify.get('/retail/reconciliation',async (request,reply)=>{reply.header('Cache-Control','private, no-store');return getPlatformRetailReconciliation(request.user!.sub);});
   fastify.get('/merchants', async request => listMerchantsForAdmin(request.user!.sub, request.query));
   fastify.get('/merchants/:id/history', async (request,reply) => {
