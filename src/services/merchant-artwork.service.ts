@@ -26,3 +26,11 @@ export async function uploadMerchantArtwork(userId:string,merchantId:string,byte
   },{isolationLevel:'Serializable'});
  } catch(error){await cloudinary.uploader.destroy(uploaded.publicId,{resource_type:'image'}).catch(()=>{});throw error;}
 }
+
+export async function listMerchantArtwork(userId:string,merchantId:string){
+ return prisma.$transaction(async tx=>{
+  const member=await tx.merchantMember.findUnique({where:{merchantId_userId:{merchantId,userId}},include:{merchant:true}});
+  if(!member?.active||member.role!=='owner'||member.merchant.status==='suspended')throw Object.assign(new Error('Merchant access denied'),{statusCode:403});
+  return tx.merchantArtwork.findMany({where:{merchantId},select:{id:true,url:true,createdAt:true},orderBy:[{createdAt:'desc'},{id:'desc'}],take:100});
+ },{isolationLevel:'RepeatableRead'});
+}
