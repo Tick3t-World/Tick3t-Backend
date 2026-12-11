@@ -1,3 +1,4 @@
+import { createMerchantProduct, listMerchantProducts, changeMerchantProductStatus, editMerchantProduct, duplicateMerchantProduct } from '../../services/merchant-products.service';
 import { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { authenticate } from '../../middleware/authenticate';
@@ -28,6 +29,12 @@ export default async function merchantRoutes(app: FastifyInstance) {
   return revokeMerchantStaff(request.user!.sub, merchantId, memberId);
  });
  app.get('/:merchantId/staff', async request => listMerchantStaff(request.user!.sub, params.parse(request.params).merchantId));
+ const productParams=z.object({merchantId:id,productId:id}).strict();
+ app.get('/:merchantId/products',async request=>({products:await listMerchantProducts(request.user!.sub,params.parse(request.params).merchantId)}));
+ app.post('/:merchantId/products',{config:{rateLimit:{max:30,timeWindow:'1 hour'}}},async (request,reply)=>reply.code(201).send(await createMerchantProduct(request.user!.sub,params.parse(request.params).merchantId,request.body)));
+ app.patch('/:merchantId/products/:productId',async request=>{const {merchantId,productId}=productParams.parse(request.params);return editMerchantProduct(request.user!.sub,merchantId,productId,request.body);});
+ app.post('/:merchantId/products/:productId/duplicate',{config:{rateLimit:{max:30,timeWindow:'1 hour'}}},async (request,reply)=>{const {merchantId,productId}=productParams.parse(request.params);return reply.code(201).send(await duplicateMerchantProduct(request.user!.sub,merchantId,productId));});
+ app.post('/:merchantId/products/:productId/status',async request=>{const {merchantId,productId}=productParams.parse(request.params);return changeMerchantProductStatus(request.user!.sub,merchantId,productId,request.body);});
  app.get('/me', async request => ({ memberships: await listMyMerchants(request.user!.sub) }));
  app.post('/', { config: { rateLimit: { max: 3, timeWindow: '1 hour' } } }, async (request, reply) => {
   const merchant = await registerMerchant(request.user!.sub, request.body);
