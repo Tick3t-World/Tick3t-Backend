@@ -74,3 +74,17 @@ export async function declineVoucherRequest(customerId:string,id:string){
  if(changed.count!==1)throw denied();
  return {id,status:'cancelled'};
 }
+
+
+export async function listPendingVoucherRequests(customerId:string){
+ const rows=await prisma.retailVoucherRequest.findMany({where:{customerId,status:'pending',expiresAt:{gt:new Date()}},select:{id:true,merchantId:true,branchId:true,expiresAt:true,voucher:{select:{id:true,kind:true,productSnapshot:true,product:{select:{merchant:{select:{displayName:true}}}}}}},orderBy:{createdAt:'desc'},take:50});
+ return rows;
+}
+export async function getVoucherRequestStatus(cashierId:string,id:string){
+ return prisma.$transaction(async tx=>{
+ const request=await tx.retailVoucherRequest.findFirst({where:{id,cashierId}});
+ if(!request)throw denied();
+ await requireMerchantBranchAccess(tx,cashierId,request.merchantId,request.branchId);
+ return {id:request.id,status:request.status==='pending'&&request.expiresAt<=new Date()?'expired':request.status,expiresAt:request.expiresAt};
+ },{isolationLevel:'RepeatableRead'});
+}
