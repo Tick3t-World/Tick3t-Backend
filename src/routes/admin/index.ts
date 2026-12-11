@@ -2,7 +2,7 @@ import { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { authenticate } from '../../middleware/authenticate';
 import { requireRole } from '../../middleware/requireRole';
-import { listMerchantsForAdmin, changeMerchantStatus } from '../../services/merchant.service';
+import { listMerchantsForAdmin, changeMerchantStatus, listMerchantStatusHistory } from '../../services/merchant.service';
 import * as adminService from '../../services/admin.service';
 import * as payoutService from '../../services/payout.service';
 
@@ -13,6 +13,11 @@ export default async function adminRoutes(fastify: FastifyInstance) {
   });
 
   fastify.get('/merchants', async request => listMerchantsForAdmin(request.user!.sub, request.query));
+  fastify.get('/merchants/:id/history', async (request,reply) => {
+    reply.header('Cache-Control','private, no-store');
+    const {id}=z.object({id:z.string().min(1).max(128)}).strict().parse(request.params);
+    return { history: await listMerchantStatusHistory(request.user!.sub,id,request.query) };
+  });
   fastify.patch('/merchants/:id/status', async request => {
     const {id}=z.object({id:z.string().min(1).max(128)}).strict().parse(request.params);
     return changeMerchantStatus(request.user!.sub,id,request.body);
