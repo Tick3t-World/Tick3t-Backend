@@ -32,3 +32,6 @@ Merchant owner payout balance, history and test-only reservation routes now comm
 
 ## Latest milestone — payout interfaces
 Admin payout list/review API e069bd4e01ae5db691f2b13915977413542a7275; web payout UI 7b039fe2c15c7f43d9f617c6b1e614e1a499a196; Command Center payout UI 044293962dc6c85a40c5b9ee49618942e0b2fef3. Expanded migration CI 6d60da7c1aa60107fd4eb7bb0689ea57100ba2f3. All unverified. Next inspect current CI failures, merchant status/fee controls, checkout recovery and verified transfer adapter. No live transfers.
+
+## Latest milestone — checkout tracking and administration
+Backend CI 48841288187 passed at c8b2965477c5f94a8e6a30d2af2fac5d38f4efcb. Later checkout status API bea1381ac9170df91534f29256b0b47cb8361229, web tracking e9760761088c888c505380173e4324e5fce17bf3, mobile tracking 1445fa2d6daf0c90c98ce4ce813a0d2393ee2879 and Command Center merchant controls d87a3ca97e6d39ea9b1ab479bd0b9a31ca880382 remain unverified. Next prioritize current CI and dedicated voucher/payout tests, durable checkout recovery, verified transfer adapter and provider prerequisites. No production activation.
