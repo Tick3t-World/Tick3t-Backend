@@ -3,6 +3,8 @@ import { z } from 'zod';
 import { authenticate } from '../../middleware/authenticate';
 import { registerOfflineDevice, createDeviceChallenge, revokeOfflineDevice } from '../../services/offline-device.service';
 import { issueOfflineManifest } from '../../services/offline-manifest.service';
+import { reconcileOfflineScan } from '../../services/offline-reconciliation.service';
+import { offlineScanSchema } from '../../lib/offline-reconciliation';
 import { loadOfflineSigningKey } from '../../lib/offline-signing';
 
 export default async function offlineRoutes(app: FastifyInstance) {
@@ -28,6 +30,28 @@ export default async function offlineRoutes(app: FastifyInstance) {
     if(!pem || !keyId) return reply.code(503).send({error:'Offline signing unavailable'});
     const {privateKey}=loadOfflineSigningKey(pem);
     return issueOfflineManifest({...body,userId:request.user!.sub},{privateKey,keyId},{challengeId:body.challengeId,signature:body.signature});
+  });
+  app.post('/reconcile',{bodyLimit:12*1024*1024},async(request,reply)=>{
+    const body=z.object({
+      envelope:z.object({version:z.literal(1),keyId:z.string().max(64),payload:z.string().max(10000000),signature:z.string().length(86)}).strict(),
+      scans:z.array(offlineScanSchema).min(1).max(100)
+    }).strict().parse(request.body);
+    const pem=process.env.VOUCH_OFFLINE_PRIVATE_KEY;
+    const keyId=process.env.VOUCH_OFFLINE_KEY_ID;
+    if(!pem || !keyId) return reply.code(503).send({error:'Offline verification unavailable'});
+    const {publicKey}=loadOfflineSigningKey(pem);
+    const keys=new Map([[keyId,publicKey]]);
+    const results=[];
+    for(const scan of body.scans){
+      try{
+        const receipt=await reconcileOfflineScan(request.user!.sub,scan.manifestId,body.envelope,scan,keys);
+        results.push({clientScanId:scan.clientScanId,receiptId:receipt.id,outcome:receipt.outcome,reason:receipt.reason});
+      }catch(error){
+        request.log.warn({clientScanId:scan.clientScanId},'Offline reconciliation unsuccessful');
+        results.push({clientScanId:scan.clientScanId,outcome:'unconfirmed',reason:'Reconciliation unsuccessful; retain record for review or retry'});
+      }
+    }
+    return {results};
   });
   app.post('/devices/revoke',async request=>{
     const body=scope.parse(request.body);
