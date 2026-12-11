@@ -26,3 +26,6 @@ Backend merchant-retail-payout.service.ts commit b1cc1f1e2293b3e1dcdebbba3a0e438
 4. Verify voucher campaign publishing, expiry, claims, redemption, financial reconciliation; remove or isolate duplicate internal redemption paths. Verify wallet refresh, recipient notification, authorization and merchant artwork retention.
 5. Audit all five branches for compile errors, source/API contracts, auth and role boundaries, mock sessions, route navigation, environment configuration, race conditions and regression. Run actual migrations including new tables: existing gift-checks rebuild drop order likely needs updating for voucher/payout/checkout foreign keys. Test concurrency, replay, wrong account/branch, expiry, rollback, idempotency, provider callback, payout overcommit. Verify UI and devices; do not claim passed without results.
 6. Review latest PR diffs and CI, resolve conflicts with unrelated development, report external blockers. Keep drafts until genuinely review-ready. No production activation or merge of unverified changes.
+
+## Latest milestone
+Merchant owner payout balance, history and test-only reservation routes now committed in src/routes/merchants/index.ts. Next admin list/review and web payout UI. Latest changes untested.
