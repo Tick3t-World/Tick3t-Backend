@@ -38,3 +38,6 @@ Backend CI 48841288187 passed at c8b2965477c5f94a8e6a30d2af2fac5d38f4efcb. Later
 
 ## Verification milestone — all five targeted workflows passed
 Backend 48848777676 (checkout, voucher and payout integration tests and migrations); Web 48842574554; App 48850615643; Vouch 48849424049; Command Center 48849435369. Mobile checks target actual apps and Android exports, not unrelated campaign/mockup workspaces with existing type errors. Command Center uses npm install because lockfile absent. Purchase history interfaces completed. Sandbox payout confirmation internal only. Remaining: review actual PR heads/diffs, end-to-end staging/device tests, durable retry keys, commercial provider and verified payout destination integration, refunds/reserves and release approval. Keep drafts and financial gates closed; CI success is not production readiness.
+
+## Web merge resolution
+Web PR #4 now mergeable at cc5d1f3ee9320845e54fc7e5bc38128b4dbc4749; incorporated main d8a960f1818af049625ddf26678ae14bd62f366a preserving GiftPass branding. Fresh Gift UI workflow 48852572887 passed. Remaining release blockers unchanged: staging/device verification, durable checkout retry keys, authenticated commercial provider and payout destination, refunds/reserves. No production merges.
