@@ -31,3 +31,33 @@ export async function issuePaidRetailVoucher(paymentId:string,evidence:unknown){
  return {id:voucher.id,status:'issued'};
  },{isolationLevel:'Serializable'});
 }
+
+
+export async function configureRetailCampaign(userId:string,merchantId:string,productId:string,raw:unknown){
+ const input=z.object({startsAt:z.string().datetime(),expiresAt:z.string().datetime(),maxClaims:z.number().int().min(1).max(1000000)}).strict().parse(raw);
+ const startsAt=new Date(input.startsAt),expiresAt=new Date(input.expiresAt);
+ if(expiresAt<=startsAt||expiresAt<=new Date())throw Object.assign(new Error('Invalid campaign window'),{statusCode:400});
+ return prisma.$transaction(async tx=>{
+ const member=await tx.merchantMember.findUnique({where:{merchantId_userId:{merchantId,userId}},include:{merchant:true}});
+ if(!member?.active||member.role!=='owner'||member.merchant.status==='suspended')throw Object.assign(new Error('Access denied'),{statusCode:403});
+ const product=await tx.merchantGiftProduct.findFirst({where:{id:productId,merchantId,kind:'promotional_voucher',status:'draft'}});
+ if(!product)throw Object.assign(new Error('Draft promotional product required'),{statusCode:409});
+ return tx.retailVoucherCampaign.upsert({where:{productId},create:{productId,startsAt,expiresAt,maxClaims:input.maxClaims},update:{startsAt,expiresAt,maxClaims:input.maxClaims}});
+ },{isolationLevel:'Serializable'});
+}
+export async function claimPromotionalRetailVoucher(userId:string,productId:string){
+ return prisma.$transaction(async tx=>{
+ const user=await tx.user.findUnique({where:{id:userId},select:{email:true,emailVerifiedAt:true}});
+ if(!user?.emailVerifiedAt)throw Object.assign(new Error('Verified account required'),{statusCode:403});
+ const prior=await tx.retailVoucherEntitlement.findFirst({where:{productId,purchaserId:userId,kind:'promotional_voucher'}});
+ if(prior)return {id:prior.id,status:'claimed'};
+ const now=new Date();
+ const p=await tx.merchantGiftProduct.findFirst({where:{id:productId,kind:'promotional_voucher',status:'published',merchant:{status:'verified',branches:{some:{active:true}}}},include:{promotionalCampaign:true,logoArtwork:true,backgroundArtwork:true}});
+ const c=p?.promotionalCampaign;
+ if(!p||!c||c.startsAt>now||c.expiresAt<=now||c.claims>=c.maxClaims)throw Object.assign(new Error('Campaign unavailable'),{statusCode:409});
+ const changed=await tx.retailVoucherCampaign.updateMany({where:{productId,claims:{lt:c.maxClaims},startsAt:{lte:now},expiresAt:{gt:now}},data:{claims:{increment:1}}});
+ if(changed.count!==1)throw Object.assign(new Error('Campaign unavailable'),{statusCode:409});
+ const voucher=await tx.retailVoucherEntitlement.create({data:{productId,purchaserId:userId,recipientEmail:user.email.toLowerCase(),ownerId:userId,kind:'promotional_voucher',productSnapshot:snapshot.parse({title:p.title,terms:p.terms,merchantId:p.merchantId,brandColor:p.brandColor,accentColor:p.accentColor,logoUrl:p.logoArtwork?.url??null,backgroundUrl:p.backgroundArtwork?.url??null})}});
+ return {id:voucher.id,status:'claimed'};
+ },{isolationLevel:'Serializable'});
+}
