@@ -14,12 +14,17 @@ export async function balance(tx:Prisma.TransactionClient,merchantId:string){
  const reserveMinor=Number((BigInt(earnedMinor)*BigInt(reserveBps)+9999n)/10000n);
  return {earnedMinor,committedMinor,reserveMinor,reserveBps,availableMinor:earnedMinor-committedMinor-reserveMinor,currency:'USD'};
 }
+export async function requireVerifiedDestination(tx:Prisma.TransactionClient,merchantId:string){
+ const destination=await tx.merchantRetailPayoutDestination.findUnique({where:{merchantId}});
+ if(!destination?.verifiedAt||!destination.verifiedBy||destination.provider!=='sandbox')throw denied();
+ return destination;
+}
 async function requireOwner(tx:Prisma.TransactionClient,userId:string,merchantId:string){
  const member=await tx.merchantMember.findUnique({where:{merchantId_userId:{merchantId,userId}},include:{merchant:true}});
  if(!member?.active||member.role!=='owner'||member.merchant.status!=='verified')throw denied();
 }
 export async function getRetailPayoutBalance(userId:string,merchantId:string){
- return prisma.$transaction(async tx=>{await requireOwner(tx,userId,merchantId);return {...await balance(tx,merchantId),payoutAvailable:process.env.NODE_ENV==='test'&&process.env.RETAIL_PAYOUT_TEST_ENABLED==='true'};},{isolationLevel:'RepeatableRead'});
+ return prisma.$transaction(async tx=>{await requireOwner(tx,userId,merchantId);const destination=await tx.merchantRetailPayoutDestination.findUnique({where:{merchantId}});return {...await balance(tx,merchantId),destinationVerified:!!(destination?.verifiedAt&&destination.verifiedBy&&destination.provider==='sandbox'),payoutAvailable:!!(destination?.verifiedAt&&destination.verifiedBy&&destination.provider==='sandbox')&&process.env.NODE_ENV==='test'&&process.env.RETAIL_PAYOUT_TEST_ENABLED==='true'};},{isolationLevel:'RepeatableRead'});
 }
 export async function requestRetailPayout(userId:string,merchantId:string,raw:unknown){
  if(process.env.NODE_ENV!=='test'||process.env.RETAIL_PAYOUT_TEST_ENABLED!=='true')throw denied();
@@ -28,6 +33,7 @@ export async function requestRetailPayout(userId:string,merchantId:string,raw:un
  await requireOwner(tx,userId,merchantId);
  const prior=await tx.merchantRetailPayout.findUnique({where:{merchantId_requestKey:{merchantId,requestKey:data.requestKey}}});
  if(prior){if(prior.amountMinor!==data.amountMinor||prior.requestedBy!==userId)throw Object.assign(new Error('Request key conflict'),{statusCode:409});return prior;}
+ await requireVerifiedDestination(tx,merchantId);
  const funds=await balance(tx,merchantId);
  if(!Number.isSafeInteger(funds.availableMinor)||funds.availableMinor<data.amountMinor)throw Object.assign(new Error('Insufficient accounting balance'),{statusCode:409});
  return tx.merchantRetailPayout.create({data:{merchantId,requestedBy:userId,requestKey:data.requestKey,amountMinor:data.amountMinor,currency:'USD'}});
@@ -45,7 +51,7 @@ export async function reviewRetailPayout(adminId:string,id:string,raw:unknown){
  if(!payout||payout.requestedBy===adminId)throw denied();
  if(payout.status===decision)return {id,status:decision};
  if(payout.status!=='pending'||(decision==='approved'&&payout.merchant.status!=='verified'))throw Object.assign(new Error('Payout cannot be reviewed'),{statusCode:409});
- if(decision==='approved'){const funds=await balance(tx,payout.merchantId);if(!Number.isSafeInteger(funds.availableMinor)||funds.availableMinor<0)throw Object.assign(new Error('Settlement balance requires reconciliation'),{statusCode:409});}
+ if(decision==='approved'){await requireVerifiedDestination(tx,payout.merchantId);const funds=await balance(tx,payout.merchantId);if(!Number.isSafeInteger(funds.availableMinor)||funds.availableMinor<0)throw Object.assign(new Error('Settlement balance requires reconciliation'),{statusCode:409});}
  const changed=await tx.merchantRetailPayout.updateMany({where:{id,status:'pending'},data:{status:decision,reviewedBy:adminId,reviewedAt:new Date()}});
  if(changed.count!==1)throw Object.assign(new Error('Payout review conflicted'),{statusCode:409});
  return {id,status:decision};
