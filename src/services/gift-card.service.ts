@@ -9,10 +9,10 @@ const unavailable = () => Object.assign(new Error('Gift code is invalid or unava
 export async function getGiftWallet(userId: string) {
   const [received, sent] = await Promise.all([
     prisma.giftCard.findMany({ where: { ownerId: userId }, orderBy: { createdAt: 'desc' }, take: 100,
-      select: { id: true, currency: true, originalMinor: true, balanceMinor: true, scope: true, merchantRestrictions: { select: { merchant: { select: { id: true, displayName: true, status: true } } } }, organizerId: true, eventId: true, design: true, message: true, createdAt: true, expiresAt: true, revokedAt: true,
+      select: { id: true, currency: true, originalMinor: true, balanceMinor: true, scope: true, brandedProductSnapshot: true, merchantRestrictions: { select: { merchant: { select: { id: true, displayName: true, status: true } } } }, organizerId: true, eventId: true, design: true, message: true, createdAt: true, expiresAt: true, revokedAt: true,
         entries: { orderBy: { createdAt: 'desc' }, take: 50, select: { id: true, deltaMinor: true, kind: true, createdAt: true } } } }),
     prisma.giftCard.findMany({ where: { purchaserId: userId }, orderBy: { createdAt: 'desc' }, take: 100,
-      select: { id: true, recipientEmail: true, ownerId: true, currency: true, originalMinor: true, scope: true, merchantRestrictions: { select: { merchant: { select: { id: true, displayName: true, status: true } } } }, design: true, createdAt: true, expiresAt: true, revokedAt: true, notificationSubmittedAt: true, notificationFailedAt: true } }),
+      select: { id: true, recipientEmail: true, ownerId: true, currency: true, originalMinor: true, scope: true, brandedProductSnapshot: true, merchantRestrictions: { select: { merchant: { select: { id: true, displayName: true, status: true } } } }, design: true, createdAt: true, expiresAt: true, revokedAt: true, notificationSubmittedAt: true, notificationFailedAt: true } }),
   ]);
   return { received, sent: sent.map(({ ownerId, ...gift }) => ({ ...gift, claimed: ownerId !== null })) };
 }
@@ -41,10 +41,11 @@ const giftMetadata = z.object({
   design: z.enum(['Signature', 'Celebrate', 'Night out']),
   message: z.string().max(240).optional(),
   scope: z.enum(['universal', 'organizer', 'event', 'multi_store']),
+  brandedProduct: z.object({id:z.string().min(1).max(128),title:z.string().max(100),terms:z.string().max(4000),brandColor:z.string().regex(/^#[0-9a-fA-F]{6}$/),accentColor:z.string().regex(/^#[0-9a-fA-F]{6}$/),logoUrl:z.string().url().startsWith('https://').nullable(),backgroundUrl:z.string().url().startsWith('https://').nullable()}).strict().optional(),
   merchantIds: z.array(z.string().min(1).max(128)).min(1).max(20).optional(),
   organizerId: z.string().min(1).optional(),
   eventId: z.string().min(1).optional(),
-}).refine(m => m.scope === 'multi_store' ? !!m.merchantIds?.length && !m.organizerId && !m.eventId : !m.merchantIds && (m.scope === 'universal' ? !m.organizerId && !m.eventId : m.scope === 'organizer' ? !!m.organizerId && !m.eventId : !!m.organizerId && !!m.eventId));
+}).refine(m=>!m.brandedProduct||(m.scope==='multi_store'&&m.merchantIds?.length===1)).refine(m => m.scope === 'multi_store' ? !!m.merchantIds?.length && !m.organizerId && !m.eventId : !m.merchantIds && (m.scope === 'universal' ? !m.organizerId && !m.eventId : m.scope === 'organizer' ? !!m.organizerId && !m.eventId : !!m.organizerId && !!m.eventId));
 
 // Internal fulfillment only. Callers must first verify payment with the provider.
 // The code is returned only to the trusted delivery caller, never to a wallet API.
@@ -70,6 +71,7 @@ export async function issueVerifiedGift(paymentId: string) {
       paymentId, purchaserId: payment.userId, recipientEmail: meta.recipientEmail.trim().toLowerCase(),
       codeHash: createHash('sha256').update(code).digest('hex'), currency: payment.currency,
       originalMinor: minor, balanceMinor: minor, scope: meta.scope, organizerId: meta.organizerId, eventId: meta.eventId, design: meta.design, message: meta.message,
+      ...(meta.brandedProduct ? {brandedProductSnapshot:meta.brandedProduct} : {}),
       ...(meta.scope === 'multi_store' ? {merchantRestrictions:{create:merchantIds.map(merchantId=>({merchantId}))}} : {}),
       entries: { create: { operationKey: 'issue:' + paymentId, deltaMinor: minor, kind: 'issue' } },
     } });
@@ -108,7 +110,7 @@ export async function listUnclaimedGifts(userId: string) {
   if (!user?.emailVerifiedAt) return [];
   return prisma.giftCard.findMany({
     where: { recipientEmail: { equals: user.email, mode: 'insensitive' }, ownerId: null, revokedAt: null, OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }] },
-    select: { id: true, currency: true, originalMinor: true, scope: true, merchantRestrictions: { select: { merchant: { select: { id: true, displayName: true, status: true } } } }, design: true, message: true, createdAt: true, expiresAt: true },
+    select: { id: true, currency: true, originalMinor: true, scope: true, brandedProductSnapshot: true, merchantRestrictions: { select: { merchant: { select: { id: true, displayName: true, status: true } } } }, design: true, message: true, createdAt: true, expiresAt: true },
     orderBy: { createdAt: 'desc' }, take: 100,
   });
 }
