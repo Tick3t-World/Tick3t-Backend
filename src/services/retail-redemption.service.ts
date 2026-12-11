@@ -1,3 +1,4 @@
+import { calculateRetailFee } from './merchant-fee.service';
 import { z } from 'zod';
 import { Prisma } from '@prisma/client';
 import prisma from '../lib/prisma';
@@ -54,8 +55,10 @@ export async function approveRetailRedemption(customerId:string,id:string){
   const debited=await tx.giftCard.updateMany({where:{id:request.giftCardId,ownerId:customerId,scope:'multi_store',currency:request.currency,balanceMinor:{gte:request.amountMinor},revokedAt:null,OR:[{expiresAt:null},{expiresAt:{gt:now}}],merchantRestrictions:{some:{merchantId:request.merchantId}}},data:{balanceMinor:{decrement:request.amountMinor}}});
   if(debited.count!==1)throw denied();
   await tx.giftCardEntry.create({data:{giftCardId:request.giftCardId,operationKey:'retail:'+id,deltaMinor:-request.amountMinor,kind:'retail_spend'}});
-  // Zero fee for internal verification only; commercial activation requires an approved fee policy.
-  await tx.retailSettlementCredit.create({data:{redemptionId:id,grossMinor:request.amountMinor,feeMinor:0,netMinor:request.amountMinor,currency:request.currency}});
+  const policy=await tx.merchantRetailFeePolicy.findUnique({where:{merchantId:request.merchantId}});
+  if(!policy)throw Object.assign(new Error('Merchant commission policy not configured'),{statusCode:409});
+  const amounts=calculateRetailFee(request.amountMinor,policy.basisPoints);
+  await tx.retailSettlementCredit.create({data:{redemptionId:id,...amounts,currency:request.currency}});
   return {id,status:'completed',amountMinor:request.amountMinor,currency:request.currency};
  },{isolationLevel:'Serializable'});
 }
