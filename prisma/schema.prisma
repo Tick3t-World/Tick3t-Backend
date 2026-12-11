@@ -489,6 +489,7 @@ model Payment {
   recipient User? @relation("PaymentRecipient", fields: [recipientId], references: [id])
 
   retailVoucher RetailVoucherEntitlement?
+  retailFundingHold RetailFundingHold?
   giftCheckoutKey GiftCheckoutKey?
   giftCard GiftCard?
 
@@ -1142,4 +1143,14 @@ model MerchantRetailPayout {
  @@unique([merchantId,requestKey])
  @@index([merchantId,status])
  @@map("merchant_retail_payouts")
+}
+
+
+model RetailFundingHold {
+ paymentId String @id
+ reason String
+ createdAt DateTime @default(now())
+ releasedAt DateTime?
+ payment Payment @relation(fields:[paymentId], references:[id], onDelete:Restrict)
+ @@map("retail_funding_holds")
 }
