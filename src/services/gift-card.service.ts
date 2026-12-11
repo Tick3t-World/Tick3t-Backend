@@ -40,10 +40,11 @@ const giftMetadata = z.object({
   recipientEmail: z.string().email().max(254),
   design: z.enum(['Signature', 'Celebrate', 'Night out']),
   message: z.string().max(240).optional(),
-  scope: z.enum(['universal', 'organizer', 'event']),
+  scope: z.enum(['universal', 'organizer', 'event', 'multi_store']),
+  merchantIds: z.array(z.string().min(1).max(128)).min(1).max(20).optional(),
   organizerId: z.string().min(1).optional(),
   eventId: z.string().min(1).optional(),
-}).refine(m => m.scope === 'universal' ? !m.organizerId && !m.eventId : m.scope === 'organizer' ? !!m.organizerId && !m.eventId : !!m.organizerId && !!m.eventId);
+}).refine(m => m.scope === 'multi_store' ? !!m.merchantIds?.length && !m.organizerId && !m.eventId : !m.merchantIds && (m.scope === 'universal' ? !m.organizerId && !m.eventId : m.scope === 'organizer' ? !!m.organizerId && !m.eventId : !!m.organizerId && !!m.eventId));
 
 // Internal fulfillment only. Callers must first verify payment with the provider.
 // The code is returned only to the trusted delivery caller, never to a wallet API.
@@ -62,11 +63,14 @@ export async function issueVerifiedGift(paymentId: string) {
       const event = await tx.event.findUnique({ where: { id: meta.eventId! }, select: { organizerId: true } });
       if (!event || event.organizerId !== meta.organizerId) throw new Error('Invalid gift event restriction');
     }
+    const merchantIds = [...new Set(meta.merchantIds ?? [])];
+    if (meta.scope === 'multi_store' && await tx.merchant.count({where:{id:{in:merchantIds},status:'verified',branches:{some:{active:true}},giftProducts:{some:{status:'published',kind:'stored_value'}}}}) !== merchantIds.length) throw new Error('Selected merchant unavailable');
     const code = randomBytes(32).toString('hex');
     const card = await tx.giftCard.create({ data: {
       paymentId, purchaserId: payment.userId, recipientEmail: meta.recipientEmail.trim().toLowerCase(),
       codeHash: createHash('sha256').update(code).digest('hex'), currency: payment.currency,
       originalMinor: minor, balanceMinor: minor, scope: meta.scope, organizerId: meta.organizerId, eventId: meta.eventId, design: meta.design, message: meta.message,
+      ...(meta.scope === 'multi_store' ? {merchantRestrictions:{create:merchantIds.map(merchantId=>({merchantId}))}} : {}),
       entries: { create: { operationKey: 'issue:' + paymentId, deltaMinor: minor, kind: 'issue' } },
     } });
     return { id: card.id, code };
