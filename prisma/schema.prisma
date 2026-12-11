@@ -213,6 +213,9 @@ model User {
   waitlistEntries     WaitlistEntry[]
   notifications       Notification[]
 
+  giftsPurchased GiftCard[] @relation("GiftPurchaser")
+  giftsOwned GiftCard[] @relation("GiftOwner")
+
   @@map("users")
 }
 
@@ -258,6 +261,8 @@ model OrganizerProfile {
 
   user   User    @relation(fields: [id], references: [id], onDelete: Cascade)
   events Event[]
+
+  giftCards GiftCard[]
 
   @@map("organizer_profiles")
 }
@@ -320,6 +325,8 @@ model Event {
   webhooks        Webhook[]
   reviews         EventReview[]
   waitlist        WaitlistEntry[]
+
+  giftCards GiftCard[]
 
   @@index([organizerId])
   @@index([status])
@@ -472,6 +479,8 @@ model Payment {
 
   user      User  @relation(fields: [userId], references: [id])
   recipient User? @relation("PaymentRecipient", fields: [recipientId], references: [id])
+
+  giftCard GiftCard?
 
   @@index([userId])
   @@index([status])
@@ -728,6 +737,12 @@ model GiftCard {
   expiresAt DateTime?
   revokedAt DateTime?
   entries GiftCardEntry[]
+  payment Payment @relation(fields: [paymentId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  purchaser User @relation("GiftPurchaser", fields: [purchaserId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  owner User? @relation("GiftOwner", fields: [ownerId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  organizer OrganizerProfile? @relation(fields: [organizerId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  event Event? @relation(fields: [eventId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+
   @@index([ownerId])
   @@index([purchaserId])
   @@map("gift_cards")
