@@ -1,3 +1,4 @@
+import {getRetailPayoutBalance,requestRetailPayout,listMerchantRetailPayouts} from '../../services/merchant-retail-payout.service';
 import {configureRetailCampaign} from '../../services/retail-voucher.service';
 import { getMerchantSettlementSummary } from '../../services/merchant-settlement.service';
 import { listRetailGiftProducts } from '../../services/merchant-catalogue.service';
@@ -43,6 +44,9 @@ export default async function merchantRoutes(app: FastifyInstance) {
   if(file.file.truncated)return reply.code(413).send({error:'Image exceeds 2 MB'});
   return reply.code(201).send(await uploadMerchantArtwork(request.user!.sub,merchantId,bytes));
  });
+ app.get('/:merchantId/settlements/balance',async request=>getRetailPayoutBalance(request.user!.sub,params.parse(request.params).merchantId));
+ app.get('/:merchantId/settlements/payouts',async request=>listMerchantRetailPayouts(request.user!.sub,params.parse(request.params).merchantId,request.query));
+ app.post('/:merchantId/settlements/payouts',{config:{rateLimit:{max:5,timeWindow:'1 minute'}}},async request=>requestRetailPayout(request.user!.sub,params.parse(request.params).merchantId,request.body));
  app.get('/:merchantId/settlements/summary',async request=>getMerchantSettlementSummary(request.user!.sub,params.parse(request.params).merchantId));
  app.post('/:merchantId/products/:productId/campaign',{config:{rateLimit:{max:20,timeWindow:'1 minute'}}},async request=>{const {merchantId,productId}=z.object({merchantId:id,productId:id}).strict().parse(request.params);return configureRetailCampaign(request.user!.sub,merchantId,productId,request.body);});
  const productParams=z.object({merchantId:id,productId:id}).strict();
