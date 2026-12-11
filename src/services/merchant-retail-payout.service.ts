@@ -2,7 +2,7 @@ import {z} from 'zod';
 import {Prisma} from '@prisma/client';
 import prisma from '../lib/prisma';
 const denied=()=>Object.assign(new Error('Merchant payout unavailable'),{statusCode:403});
-async function balance(tx:Prisma.TransactionClient,merchantId:string){
+export async function balance(tx:Prisma.TransactionClient,merchantId:string){
  const gifts=await tx.retailSettlementCredit.aggregate({where:{currency:'USD',redemption:{merchantId,status:'completed',giftCard:{payment:{status:'completed'},revokedAt:null}}},_sum:{netMinor:true}});
  const vouchers=await tx.retailVoucherUse.aggregate({where:{merchantId,currency:'USD',voucher:{kind:'paid_voucher',payment:{status:'completed'}}},_sum:{netMinor:true}});
  const payouts=await tx.merchantRetailPayout.aggregate({where:{merchantId,currency:'USD',status:{in:['pending','approved','paid']}},_sum:{amountMinor:true}});
