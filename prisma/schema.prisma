@@ -840,6 +840,7 @@ model Merchant {
   artwork MerchantArtwork[]
   giftRestrictions GiftMerchantRestriction[]
   giftProducts MerchantGiftProduct[]
+  retailPayoutDestination MerchantRetailPayoutDestination?
   retailPayouts MerchantRetailPayout[]
   retailFeePolicy MerchantRetailFeePolicy?
   statusHistory MerchantStatusAudit[]
@@ -1167,4 +1168,16 @@ model RetailFundingHoldAudit {
  hold RetailFundingHold @relation(fields:[paymentId], references:[paymentId], onDelete:Restrict)
  @@index([paymentId,createdAt])
  @@map("retail_funding_hold_audits")
+}
+
+
+model MerchantRetailPayoutDestination {
+ merchantId String @id
+ provider String
+ providerAccountRef String @unique
+ verifiedAt DateTime?
+ verifiedBy String?
+ updatedAt DateTime @updatedAt
+ merchant Merchant @relation(fields:[merchantId], references:[id], onDelete:Restrict)
+ @@map("merchant_retail_payout_destinations")
 }
