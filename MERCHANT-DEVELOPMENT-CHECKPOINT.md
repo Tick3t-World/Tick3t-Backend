@@ -29,3 +29,6 @@ Backend merchant-retail-payout.service.ts commit b1cc1f1e2293b3e1dcdebbba3a0e438
 
 ## Latest milestone
 Merchant owner payout balance, history and test-only reservation routes now committed in src/routes/merchants/index.ts. Next admin list/review and web payout UI. Latest changes untested.
+
+## Latest milestone — payout interfaces
+Admin payout list/review API e069bd4e01ae5db691f2b13915977413542a7275; web payout UI 7b039fe2c15c7f43d9f617c6b1e614e1a499a196; Command Center payout UI 044293962dc6c85a40c5b9ee49618942e0b2fef3. Expanded migration CI 6d60da7c1aa60107fd4eb7bb0689ea57100ba2f3. All unverified. Next inspect current CI failures, merchant status/fee controls, checkout recovery and verified transfer adapter. No live transfers.
