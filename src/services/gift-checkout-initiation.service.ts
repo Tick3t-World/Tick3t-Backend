@@ -44,3 +44,10 @@ export async function getRetailCheckoutStatus(userId:string,paymentId:string){
  const fulfillmentId=p.giftCard?.id??p.retailVoucher?.id??null;
  return {paymentId:p.id,status:p.status,amountMinor:Number(p.amount.mul(100).toString()),currency:p.currency,fulfillmentStatus:fulfillmentId?'issued':p.status==='completed'?'reconciliation_required':'not_issued',checkoutAvailable:false};
 }
+
+
+export async function listRetailCheckoutHistory(userId:string,page:number){
+ if(!Number.isInteger(page)||page<1||page>10000)throw Object.assign(new Error('Invalid page'),{statusCode:400});
+ const rows=await prisma.payment.findMany({where:{userId,giftCheckoutKey:{isNot:null}},select:{id:true,status:true,amount:true,currency:true,createdAt:true,giftCard:{select:{id:true}},retailVoucher:{select:{id:true}}},orderBy:[{createdAt:'desc'},{id:'desc'}],skip:(page-1)*25,take:26});
+ return {items:rows.slice(0,25).map(p=>({paymentId:p.id,status:p.status,amountMinor:Number(p.amount.mul(100).toString()),currency:p.currency,createdAt:p.createdAt,fulfillmentStatus:p.giftCard||p.retailVoucher?'issued':p.status==='completed'?'reconciliation_required':'not_issued'})),page,hasMore:rows.length>25};
+}
