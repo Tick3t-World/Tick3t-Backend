@@ -15,7 +15,7 @@ async function requireOwner(tx:Prisma.TransactionClient,userId:string,merchantId
  if(!member?.active||member.role!=='owner'||member.merchant.status!=='verified')throw denied();
 }
 export async function getRetailPayoutBalance(userId:string,merchantId:string){
- return prisma.$transaction(async tx=>{await requireOwner(tx,userId,merchantId);return {...await balance(tx,merchantId),payoutAvailable:false};},{isolationLevel:'RepeatableRead'});
+ return prisma.$transaction(async tx=>{await requireOwner(tx,userId,merchantId);return {...await balance(tx,merchantId),payoutAvailable:process.env.NODE_ENV==='test'&&process.env.RETAIL_PAYOUT_TEST_ENABLED==='true'};},{isolationLevel:'RepeatableRead'});
 }
 export async function requestRetailPayout(userId:string,merchantId:string,raw:unknown){
  if(process.env.NODE_ENV!=='test'||process.env.RETAIL_PAYOUT_TEST_ENABLED!=='true')throw denied();
@@ -53,5 +53,14 @@ export async function listMerchantRetailPayouts(userId:string,merchantId:string,
  await requireOwner(tx,userId,merchantId);
  const rows=await tx.merchantRetailPayout.findMany({where:{merchantId},select:{id:true,amountMinor:true,currency:true,status:true,createdAt:true,reviewedAt:true},orderBy:[{createdAt:'desc'},{id:'desc'}],skip:(page-1)*25,take:26});
  return {items:rows.slice(0,25),page,hasMore:rows.length>25};
+ },{isolationLevel:'RepeatableRead'});
+}
+
+export async function listAdminRetailPayouts(adminId:string,raw:unknown){
+ const {page,status}=z.object({page:z.coerce.number().int().min(1).max(10000).default(1),status:z.enum(['pending','approved','rejected','paid']).optional()}).strict().parse(raw);
+ return prisma.$transaction(async tx=>{
+ const admin=await tx.userRole.findUnique({where:{userId:adminId}});if(admin?.role!=='admin')throw denied();
+ const rows=await tx.merchantRetailPayout.findMany({where:status?{status}:{},select:{id:true,merchantId:true,merchant:{select:{displayName:true}},amountMinor:true,currency:true,status:true,createdAt:true,reviewedAt:true},orderBy:[{createdAt:'desc'},{id:'desc'}],skip:(page-1)*25,take:26});
+ return {items:rows.slice(0,25),page,hasMore:rows.length>25,reviewAvailable:process.env.NODE_ENV==='test'&&process.env.RETAIL_PAYOUT_TEST_ENABLED==='true'};
  },{isolationLevel:'RepeatableRead'});
 }
