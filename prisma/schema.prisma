@@ -759,3 +759,35 @@ model GiftCardEntry {
   @@index([giftCardId, createdAt])
   @@map("gift_card_entries")
 }
+
+
+// Promotional discounts are separate from stored-value gift cards.
+model PromotionalVoucher {
+  id String @id @default(cuid())
+  codeHash String @unique
+  currency String
+  fixedMinor Int?
+  percentageBps Int?
+  organizerId String?
+  eventId String?
+  startsAt DateTime
+  expiresAt DateTime
+  maxUses Int
+  uses Int @default(0)
+  disabledAt DateTime?
+  createdAt DateTime @default(now())
+  redemptions VoucherRedemption[]
+  @@map("promotional_vouchers")
+}
+
+model VoucherRedemption {
+  id String @id @default(cuid())
+  voucherId String
+  userId String
+  paymentId String @unique
+  discountMinor Int
+  createdAt DateTime @default(now())
+  voucher PromotionalVoucher @relation(fields: [voucherId], references: [id], onDelete: Restrict)
+  @@unique([voucherId, userId])
+  @@map("voucher_redemptions")
+}
