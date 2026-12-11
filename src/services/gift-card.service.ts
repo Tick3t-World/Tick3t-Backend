@@ -111,13 +111,25 @@ export const giftQuoteInput = z.object({
   recipientEmail: z.string().trim().email().max(254),
   design: z.enum(['Signature', 'Celebrate', 'Night out']),
   message: z.string().max(240).optional(),
-  scope: z.literal('universal'),
-}).strict();
+  scope: z.enum(['universal', 'organizer', 'event']),
+  targetId: z.string().min(1).max(128).optional(),
+}).strict().refine(g => g.scope === 'universal' ? !g.targetId : !!g.targetId, { message: 'Invalid gift target' });
 
-export function prepareGiftQuote(input: unknown) {
+export async function prepareGiftQuote(input: unknown) {
   const gift = giftQuoteInput.parse(input);
+  let targetName: string | null = null;
+  if (gift.scope === 'event') {
+    const event = await prisma.event.findFirst({ where: { id: gift.targetId, status: 'published', startsAt: { gt: new Date() } }, select: { title: true } });
+    if (!event) throw Object.assign(new Error('Event unavailable'), { statusCode: 400 });
+    targetName = event.title;
+  } else if (gift.scope === 'organizer') {
+    const organizer = await prisma.organizerProfile.findFirst({ where: { id: gift.targetId, events: { some: { status: 'published', startsAt: { gt: new Date() } } } }, select: { businessName: true } });
+    if (!organizer) throw Object.assign(new Error('Organizer unavailable'), { statusCode: 400 });
+    targetName = organizer.businessName;
+  }
   return {
     gift: { ...gift, recipientEmail: gift.recipientEmail.toLowerCase() },
+    targetName,
     giftValueMinor: gift.amountMinor,
     currency: gift.currency,
     paymentAvailable: false,
