@@ -1,7 +1,7 @@
 import { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { authenticate } from '../../middleware/authenticate';
-import { registerMerchant, listMyMerchants, listMerchantBranches, createMerchantBranch, inviteMerchantStaff, acceptMerchantInvitation, revokeMerchantInvitation, revokeMerchantStaff } from '../../services/merchant.service';
+import { registerMerchant, listMyMerchants, listMerchantBranches, createMerchantBranch, inviteMerchantStaff, acceptMerchantInvitation, revokeMerchantInvitation, revokeMerchantStaff, listMerchantStaff } from '../../services/merchant.service';
 
 const params = z.object({ merchantId: z.string().min(1).max(128) }).strict();
 export default async function merchantRoutes(app: FastifyInstance) {
@@ -27,6 +27,7 @@ export default async function merchantRoutes(app: FastifyInstance) {
   const { merchantId, memberId } = z.object({ merchantId: id, memberId: id }).strict().parse(request.params);
   return revokeMerchantStaff(request.user!.sub, merchantId, memberId);
  });
+ app.get('/:merchantId/staff', async request => listMerchantStaff(request.user!.sub, params.parse(request.params).merchantId));
  app.get('/me', async request => ({ memberships: await listMyMerchants(request.user!.sub) }));
  app.post('/', { config: { rateLimit: { max: 3, timeWindow: '1 hour' } } }, async (request, reply) => {
   const merchant = await registerMerchant(request.user!.sub, request.body);
