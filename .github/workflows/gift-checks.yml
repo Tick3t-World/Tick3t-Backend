@@ -3,7 +3,7 @@ on:
   pull_request:
     branches: [main]
   push:
-    branches: [feature/gift-cards-api]
+    branches: [feature/gift-cards-api, feature/merchant-gifting]
 permissions:
   contents: read
 jobs:
@@ -42,13 +42,12 @@ jobs:
       - run: npm run build
       - run: npx prisma db push --skip-generate
       - run: npm test
-      - name: Verify gift migrations against existing schema
+      - name: Verify gift and retail migrations together in disposable database
         env:
           PGPASSWORD: postgres
         run: |
-          psql -h localhost -U postgres -d tick3t_test -v ON_ERROR_STOP=1 -c 'DROP TABLE "voucher_redemptions", "promotional_vouchers", "gift_card_entries", "gift_cards";'
-          psql -h localhost -U postgres -d tick3t_test -v ON_ERROR_STOP=1 -f prisma/migrations/20261211050000_gift_card_ledger/migration.sql
-          psql -h localhost -U postgres -d tick3t_test -v ON_ERROR_STOP=1 -f prisma/migrations/20261211060000_promotional_vouchers/migration.sql
-          psql -h localhost -U postgres -d tick3t_test -v ON_ERROR_STOP=1 -f prisma/migrations/20261211100000_gift_notification_status/migration.sql
+          psql -h localhost -U postgres -d tick3t_test -v ON_ERROR_STOP=1 -c 'DROP TABLE "merchant_retail_payout_destinations", "retail_funding_hold_audits", "retail_funding_holds", "merchant_retail_payouts", "retail_voucher_requests", "retail_voucher_uses", "retail_voucher_campaigns", "retail_voucher_entitlements", "gift_checkout_keys", "retail_settlement_credits", "retail_gift_redemptions", "merchant_retail_fee_policies", "gift_merchant_restrictions", "merchant_gift_products", "merchant_artwork", "merchant_status_audits", "merchant_staff_invitations", "merchant_branch_assignments", "merchant_branches", "merchant_members", "merchants", "voucher_redemptions", "promotional_vouchers", "gift_card_entries", "gift_cards"; DROP TYPE "MerchantRetailPayoutStatus", "RetailGiftRedemptionStatus", "MerchantGiftProductKind", "MerchantGiftProductStatus", "MerchantStatus", "MerchantMemberRole";'
+          for migration in prisma/migrations/20261211050000_gift_card_ledger/migration.sql prisma/migrations/20261211060000_promotional_vouchers/migration.sql prisma/migrations/20261211100000_gift_notification_status/migration.sql prisma/migrations/2026121113*_merchant_*/migration.sql prisma/migrations/2026121114*/migration.sql prisma/migrations/2026121115*/migration.sql; do
+            psql -h localhost -U postgres -d tick3t_test -v ON_ERROR_STOP=1 -f "$migration"
+          done
           npm test
-

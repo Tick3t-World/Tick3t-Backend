@@ -1,0 +1,8 @@
+CREATE TABLE "gift_checkout_keys" (
+ "userId" TEXT NOT NULL,
+ "key" TEXT NOT NULL,
+ "fingerprint" TEXT NOT NULL,
+ "paymentId" TEXT NOT NULL UNIQUE REFERENCES "payments"("id") ON DELETE RESTRICT ON UPDATE CASCADE,
+ "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+ PRIMARY KEY ("userId","key")
+);

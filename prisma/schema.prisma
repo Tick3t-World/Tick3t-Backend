@@ -218,6 +218,8 @@ model User {
 
   voucherRedemptions VoucherRedemption[]
 
+  merchantMemberships MerchantMember[]
+
   @@map("users")
 }
 
@@ -486,6 +488,9 @@ model Payment {
   user      User  @relation(fields: [userId], references: [id])
   recipient User? @relation("PaymentRecipient", fields: [recipientId], references: [id])
 
+  retailVoucher RetailVoucherEntitlement?
+  retailFundingHold RetailFundingHold?
+  giftCheckoutKey GiftCheckoutKey?
   giftCard GiftCard?
 
   voucherRedemption VoucherRedemption?
@@ -746,6 +751,9 @@ model GiftCard {
   revokedAt DateTime?
   notificationSubmittedAt DateTime?
   notificationFailedAt DateTime?
+  retailRedemptions RetailGiftRedemption[]
+  brandedProductSnapshot Json?
+  merchantRestrictions GiftMerchantRestriction[]
   entries GiftCardEntry[]
   payment Payment @relation(fields: [paymentId], references: [id], onDelete: Restrict, onUpdate: NoAction)
   purchaser User @relation("GiftPurchaser", fields: [purchaserId], references: [id], onDelete: Restrict, onUpdate: NoAction)
@@ -806,4 +814,370 @@ model VoucherRedemption {
 
   @@unique([voucherId, userId])
   @@map("voucher_redemptions")
+}
+
+
+enum MerchantStatus {
+  pending
+  verified
+  suspended
+}
+
+enum MerchantMemberRole {
+  owner
+  manager
+  cashier
+}
+
+model Merchant {
+  id String @id @default(cuid())
+  legalName String
+  displayName String
+  country String
+  status MerchantStatus @default(pending)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  artwork MerchantArtwork[]
+  giftRestrictions GiftMerchantRestriction[]
+  giftProducts MerchantGiftProduct[]
+  retailPayoutDestination MerchantRetailPayoutDestination?
+  retailPayouts MerchantRetailPayout[]
+  retailFeePolicy MerchantRetailFeePolicy?
+  statusHistory MerchantStatusAudit[]
+  invitations MerchantStaffInvitation[]
+  members MerchantMember[]
+  branches MerchantBranch[]
+  @@map("merchants")
+}
+
+model MerchantMember {
+  id String @id @default(cuid())
+  merchantId String
+  userId String
+  role MerchantMemberRole
+  active Boolean @default(true)
+  merchant Merchant @relation(fields: [merchantId], references: [id])
+  user User @relation(fields: [userId], references: [id])
+  branchAssignments MerchantBranchAssignment[]
+  @@unique([merchantId, userId])
+  @@unique([id, merchantId])
+  @@index([userId, active])
+  @@map("merchant_members")
+}
+
+model MerchantBranch {
+  id String @id @default(cuid())
+  merchantId String
+  name String
+  address String
+  active Boolean @default(true)
+  createdAt DateTime @default(now())
+  merchant Merchant @relation(fields: [merchantId], references: [id])
+  retailRedemptions RetailGiftRedemption[]
+  staffAssignments MerchantBranchAssignment[]
+  @@unique([id, merchantId])
+  @@index([merchantId, active])
+  @@map("merchant_branches")
+}
+
+
+model MerchantBranchAssignment {
+  memberId String
+  branchId String
+  merchantId String
+  member MerchantMember @relation(fields: [memberId, merchantId], references: [id, merchantId], onDelete: Cascade)
+  branch MerchantBranch @relation(fields: [branchId, merchantId], references: [id, merchantId], onDelete: Cascade)
+  @@id([memberId, branchId])
+  @@index([branchId, merchantId])
+  @@map("merchant_branch_assignments")
+}
+
+
+model MerchantStaffInvitation {
+  id String @id @default(cuid())
+  merchantId String
+  invitedBy String
+  email String
+  role MerchantMemberRole
+  branchIds String[]
+  tokenHash String @unique
+  expiresAt DateTime
+  acceptedAt DateTime?
+  revokedAt DateTime?
+  createdAt DateTime @default(now())
+  merchant Merchant @relation(fields: [merchantId], references: [id], onDelete: Cascade)
+  @@index([merchantId, email])
+  @@map("merchant_staff_invitations")
+}
+
+
+model MerchantStatusAudit {
+  id String @id @default(cuid())
+  merchantId String
+  actorId String
+  previousStatus MerchantStatus
+  newStatus MerchantStatus
+  reason String
+  createdAt DateTime @default(now())
+  merchant Merchant @relation(fields: [merchantId], references: [id], onDelete: Restrict)
+  @@index([merchantId, createdAt])
+  @@map("merchant_status_audits")
+}
+
+
+enum MerchantGiftProductKind {
+  stored_value
+  paid_voucher
+  promotional_voucher
+}
+
+enum MerchantGiftProductStatus {
+  draft
+  published
+  archived
+}
+
+model MerchantGiftProduct {
+  id String @id @default(cuid())
+  merchantId String
+  kind MerchantGiftProductKind
+  status MerchantGiftProductStatus @default(draft)
+  title String
+  description String
+  terms String
+  logoArtworkId String?
+  backgroundArtworkId String?
+  logoArtwork MerchantArtwork? @relation("ProductLogo", fields: [logoArtworkId, merchantId], references: [id, merchantId], onDelete: Restrict)
+  backgroundArtwork MerchantArtwork? @relation("ProductBackground", fields: [backgroundArtworkId, merchantId], references: [id, merchantId], onDelete: Restrict)
+  brandColor String
+  accentColor String
+  currency String @default("USD")
+  faceValueMinor Int?
+  salePriceMinor Int?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  merchant Merchant @relation(fields: [merchantId], references: [id])
+  promotionalCampaign RetailVoucherCampaign?
+  voucherEntitlements RetailVoucherEntitlement[]
+  @@index([merchantId, status])
+  @@index([status, kind])
+  @@map("merchant_gift_products")
+}
+
+
+model MerchantArtwork {
+  id String @id @default(cuid())
+  merchantId String
+  publicId String @unique
+  url String
+  createdAt DateTime @default(now())
+  merchant Merchant @relation(fields: [merchantId], references: [id], onDelete: Restrict)
+  logoProducts MerchantGiftProduct[] @relation("ProductLogo")
+  backgroundProducts MerchantGiftProduct[] @relation("ProductBackground")
+  @@unique([id, merchantId])
+  @@index([merchantId, createdAt])
+  @@map("merchant_artwork")
+}
+
+
+model GiftMerchantRestriction {
+  giftCardId String
+  merchantId String
+  giftCard GiftCard @relation(fields: [giftCardId], references: [id], onDelete: Restrict)
+  merchant Merchant @relation(fields: [merchantId], references: [id], onDelete: Restrict)
+  @@id([giftCardId, merchantId])
+  @@index([merchantId])
+  @@map("gift_merchant_restrictions")
+}
+
+
+enum RetailGiftRedemptionStatus {
+  pending
+  completed
+  cancelled
+}
+
+model RetailGiftRedemption {
+  id String @id @default(cuid())
+  presentationId String @unique
+  giftCardId String
+  merchantId String
+  branchId String
+  customerId String
+  cashierId String
+  amountMinor Int
+  currency String
+  status RetailGiftRedemptionStatus @default(pending)
+  expiresAt DateTime
+  completedAt DateTime?
+  createdAt DateTime @default(now())
+  settlement RetailSettlementCredit?
+  card GiftCard @relation(fields: [giftCardId], references: [id], onDelete: Restrict)
+  branch MerchantBranch @relation(fields: [branchId, merchantId], references: [id, merchantId], onDelete: Restrict)
+  @@index([customerId, status])
+  @@index([merchantId, status])
+  @@map("retail_gift_redemptions")
+}
+
+
+model RetailSettlementCredit {
+  redemptionId String @id
+  grossMinor Int
+  feeMinor Int
+  netMinor Int
+  currency String
+  createdAt DateTime @default(now())
+  redemption RetailGiftRedemption @relation(fields: [redemptionId], references: [id], onDelete: Restrict)
+  @@map("retail_settlement_credits")
+}
+
+
+model MerchantRetailFeePolicy {
+  merchantId String @id
+  basisPoints Int
+  updatedBy String
+  updatedAt DateTime @updatedAt
+  merchant Merchant @relation(fields: [merchantId], references: [id], onDelete: Restrict)
+  @@map("merchant_retail_fee_policies")
+}
+
+
+model GiftCheckoutKey {
+  userId String
+  key String
+  fingerprint String
+  paymentId String @unique
+  createdAt DateTime @default(now())
+  payment Payment @relation(fields: [paymentId], references: [id], onDelete: Restrict)
+  @@id([userId, key])
+  @@map("gift_checkout_keys")
+}
+
+
+model RetailVoucherEntitlement {
+  id String @id @default(cuid())
+  productId String
+  paymentId String? @unique
+  purchaserId String
+  recipientEmail String
+  ownerId String?
+  productSnapshot Json
+  kind MerchantGiftProductKind
+  createdAt DateTime @default(now())
+  redeemedAt DateTime?
+  requests RetailVoucherRequest[]
+  redemption RetailVoucherUse?
+  product MerchantGiftProduct @relation(fields:[productId], references:[id], onDelete:Restrict)
+  payment Payment? @relation(fields:[paymentId], references:[id], onDelete:Restrict)
+  @@index([ownerId])
+  @@index([recipientEmail])
+  @@map("retail_voucher_entitlements")
+}
+
+
+model RetailVoucherCampaign {
+  productId String @id
+  startsAt DateTime
+  expiresAt DateTime
+  maxClaims Int
+  claims Int @default(0)
+  product MerchantGiftProduct @relation(fields:[productId], references:[id], onDelete:Restrict)
+  @@map("retail_voucher_campaigns")
+}
+
+
+model RetailVoucherUse {
+  voucherId String @id
+  presentationId String @unique
+  merchantId String
+  branchId String
+  cashierId String
+  customerId String
+  grossMinor Int
+  feeMinor Int
+  netMinor Int
+  currency String
+  createdAt DateTime @default(now())
+  voucher RetailVoucherEntitlement @relation(fields:[voucherId], references:[id], onDelete:Restrict)
+  @@index([merchantId,createdAt])
+  @@map("retail_voucher_uses")
+}
+
+
+model RetailVoucherRequest {
+  id String @id @default(cuid())
+  voucherId String
+  presentationId String @unique
+  merchantId String
+  branchId String
+  cashierId String
+  customerId String
+  status RetailGiftRedemptionStatus @default(pending)
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+  voucher RetailVoucherEntitlement @relation(fields:[voucherId], references:[id], onDelete:Restrict)
+  @@index([customerId,status])
+  @@map("retail_voucher_requests")
+}
+
+
+enum MerchantRetailPayoutStatus {
+ pending
+ approved
+ rejected
+ paid
+}
+
+model MerchantRetailPayout {
+ id String @id @default(cuid())
+ merchantId String
+ requestedBy String
+ requestKey String
+ amountMinor Int
+ currency String @default("USD")
+ status MerchantRetailPayoutStatus @default(pending)
+ reviewedBy String?
+ reviewedAt DateTime?
+ providerReference String? @unique
+ createdAt DateTime @default(now())
+ merchant Merchant @relation(fields:[merchantId], references:[id], onDelete:Restrict)
+ @@unique([merchantId,requestKey])
+ @@index([merchantId,status])
+ @@map("merchant_retail_payouts")
+}
+
+
+model RetailFundingHold {
+ paymentId String @id
+ reason String
+ createdAt DateTime @default(now())
+ releasedAt DateTime?
+ audits RetailFundingHoldAudit[]
+ payment Payment @relation(fields:[paymentId], references:[id], onDelete:Restrict)
+ @@map("retail_funding_holds")
+}
+
+
+model RetailFundingHoldAudit {
+ id String @id @default(cuid())
+ paymentId String
+ actorId String
+ action String
+ reason String
+ createdAt DateTime @default(now())
+ hold RetailFundingHold @relation(fields:[paymentId], references:[paymentId], onDelete:Restrict)
+ @@index([paymentId,createdAt])
+ @@map("retail_funding_hold_audits")
+}
+
+
+model MerchantRetailPayoutDestination {
+ merchantId String @id
+ provider String
+ providerAccountRef String @unique
+ verifiedAt DateTime?
+ verifiedBy String?
+ updatedAt DateTime @updatedAt
+ merchant Merchant @relation(fields:[merchantId], references:[id], onDelete:Restrict)
+ @@map("merchant_retail_payout_destinations")
 }
