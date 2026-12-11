@@ -38,3 +38,23 @@ export async function changeMerchantProductStatus(userId:string,merchantId:strin
   return {id:productId,status:input.status,purchaseAvailable:false};
  },{isolationLevel:'Serializable'});
 }
+
+
+export async function editMerchantProduct(userId:string,merchantId:string,productId:string,raw:unknown){
+ const data=merchantProductInput.parse(raw);
+ return prisma.$transaction(async tx=>{
+  await owner(tx,userId,merchantId);
+  const result=await tx.merchantGiftProduct.updateMany({where:{id:productId,merchantId,status:'draft'},data:{...data,faceValueMinor:data.faceValueMinor??null}});
+  if(result.count!==1)throw Object.assign(new Error('Draft unavailable'),{statusCode:409});
+  return tx.merchantGiftProduct.findUniqueOrThrow({where:{id:productId}});
+ },{isolationLevel:'Serializable'});
+}
+export async function duplicateMerchantProduct(userId:string,merchantId:string,productId:string){
+ return prisma.$transaction(async tx=>{
+  await owner(tx,userId,merchantId);
+  const source=await tx.merchantGiftProduct.findFirst({where:{id:productId,merchantId}});
+  if(!source)throw forbidden();
+  const {kind,title,description,terms,brandColor,accentColor,currency,faceValueMinor,salePriceMinor}=source;
+  return tx.merchantGiftProduct.create({data:{merchantId,kind,title:('Copy of '+title).slice(0,100),description,terms,brandColor,accentColor,currency,faceValueMinor,salePriceMinor,status:'draft'}});
+ },{isolationLevel:'Serializable'});
+}
