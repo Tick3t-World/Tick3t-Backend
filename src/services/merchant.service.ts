@@ -92,7 +92,15 @@ export async function inviteMerchantStaff(ownerId:string,merchantId:string,raw:u
   await tx.merchantStaffInvitation.updateMany({where:{merchantId,email,acceptedAt:null,revokedAt:null},data:{revokedAt:new Date()}});
   return tx.merchantStaffInvitation.create({data:{merchantId,invitedBy:ownerId,email,role:data.role,branchIds,tokenHash:createHash('sha256').update(token).digest('hex'),expiresAt:new Date(Date.now()+48*3600000)},select:{id:true,expiresAt:true}});
  },{isolationLevel:'Serializable'});
- return {...invite,token};
+ let notificationSubmitted=false;
+ try {
+  const { sendEmail } = await import('../lib/email');
+  await sendEmail({to:email,subject:'Tick3t merchant staff invitation',text:'You have been invited to join a merchant as '+data.role+'. Sign in to Tick3t with this verified email and enter the invitation code below. It expires in 48 hours.\n\n'+token,html:'<p>You have been invited to join a Tick3t merchant as '+data.role+'. Sign in with this verified email and enter the invitation code below. It expires in 48 hours.</p><p style="overflow-wrap:anywhere">'+token+'</p>'});
+  notificationSubmitted=true;
+ } catch {
+  // The owner can distribute the recipient-bound token manually.
+ }
+ return {...invite,token,notificationSubmitted};
 }
 
 export async function acceptMerchantInvitation(userId:string,raw:unknown) {
