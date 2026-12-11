@@ -1,5 +1,5 @@
 import {createRetailGiftToken} from '../../services/retail-gift-token.service';
-import {listPendingRetailRedemptions,declineRetailRedemption,getRetailRequestStatus,previewRetailRedemption} from '../../services/retail-redemption.service';
+import {listPendingRetailRedemptions,declineRetailRedemption,getRetailRequestStatus,previewRetailRedemption,requestRetailRedemption,approveRetailRedemption} from '../../services/retail-redemption.service';
 import {listGiftMerchants,quoteMultiStoreGift} from '../../services/multi-store-gift.service';
 import { FastifyInstance } from 'fastify';
 import { z } from 'zod';
@@ -19,7 +19,18 @@ export default async function giftRoutes(app: FastifyInstance) {
     const {giftId}=z.object({giftId:z.string().min(1).max(128)}).strict().parse(request.body);
     return {...await createRetailGiftToken(request.user!.sub,giftId),paymentAvailable:false};
   });
-  app.get('/retail/pending',async request=>({requests:await listPendingRetailRedemptions(request.user!.sub),approvalAvailable:false}));
+  // Explicit non-production test gate; never enable financial mutations in production here.
+  const retailTestEnabled=()=>process.env.NODE_ENV==='test'&&process.env.RETAIL_REDEMPTION_TEST_ENABLED==='true';
+  app.post('/retail/request',{config:{rateLimit:{max:10,timeWindow:'1 minute'}}},async (request,reply)=>{
+    if(!retailTestEnabled())return reply.code(503).send({error:'Retail payments unavailable'});
+    return reply.code(201).send(await requestRetailRedemption(request.user!.sub,request.body));
+  });
+  app.post('/retail/:id/approve',{config:{rateLimit:{max:10,timeWindow:'1 minute'}}},async (request,reply)=>{
+    if(!retailTestEnabled())return reply.code(503).send({error:'Retail payments unavailable'});
+    const {id}=z.object({id:z.string().min(1).max(128)}).strict().parse(request.params);
+    return approveRetailRedemption(request.user!.sub,id);
+  });
+  app.get('/retail/pending',async request=>({requests:await listPendingRetailRedemptions(request.user!.sub),approvalAvailable:retailTestEnabled()}));
   app.post('/retail/:id/decline',async request=>declineRetailRedemption(request.user!.sub,z.object({id:z.string().min(1).max(128)}).strict().parse(request.params).id));
   app.get('/retail/:id/status',{config:{rateLimit:{max:30,timeWindow:'1 minute'}}},async request=>getRetailRequestStatus(request.user!.sub,z.object({id:z.string().min(1).max(128)}).strict().parse(request.params).id));
   app.get('/retail-merchants', async request=>listGiftMerchants(request.query));
