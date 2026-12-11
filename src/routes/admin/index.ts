@@ -1,3 +1,4 @@
+import { configureMerchantFee } from '../../services/merchant-fee.service';
 import { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { authenticate } from '../../middleware/authenticate';
@@ -17,6 +18,10 @@ export default async function adminRoutes(fastify: FastifyInstance) {
     reply.header('Cache-Control','private, no-store');
     const {id}=z.object({id:z.string().min(1).max(128)}).strict().parse(request.params);
     return { history: await listMerchantStatusHistory(request.user!.sub,id,request.query) };
+  });
+  fastify.patch('/merchants/:id/fee',async request=>{
+    const {id}=z.object({id:z.string().min(1).max(128)}).strict().parse(request.params);
+    return configureMerchantFee(request.user!.sub,id,request.body);
   });
   fastify.patch('/merchants/:id/status', async request => {
     const {id}=z.object({id:z.string().min(1).max(128)}).strict().parse(request.params);
