@@ -1151,6 +1151,20 @@ model RetailFundingHold {
  reason String
  createdAt DateTime @default(now())
  releasedAt DateTime?
+ audits RetailFundingHoldAudit[]
  payment Payment @relation(fields:[paymentId], references:[id], onDelete:Restrict)
  @@map("retail_funding_holds")
+}
+
+
+model RetailFundingHoldAudit {
+ id String @id @default(cuid())
+ paymentId String
+ actorId String
+ action String
+ reason String
+ createdAt DateTime @default(now())
+ hold RetailFundingHold @relation(fields:[paymentId], references:[paymentId], onDelete:Restrict)
+ @@index([paymentId,createdAt])
+ @@map("retail_funding_hold_audits")
 }
