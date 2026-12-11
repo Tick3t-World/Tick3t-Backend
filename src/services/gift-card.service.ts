@@ -244,7 +244,13 @@ export async function resendGiftNotification(userId: string, giftId: string) {
   });
   if (!card) throw unavailable();
   const { giftReceivedTemplate, sendEmail } = await import('../lib/email');
-  await sendEmail({ to: card.recipientEmail, ...giftReceivedTemplate({ currency: card.currency, amountMinor: card.originalMinor, message: card.message }) });
+  try {
+    await sendEmail({ to: card.recipientEmail, ...giftReceivedTemplate({ currency: card.currency, amountMinor: card.originalMinor, message: card.message }) });
+  } catch (error) {
+    await prisma.giftCard.update({ where: { id: giftId }, data: { notificationFailedAt: new Date() } }).catch(() => {});
+    throw error;
+  }
+  await prisma.giftCard.update({ where: { id: giftId }, data: { notificationSubmittedAt: new Date(), notificationFailedAt: null } });
   return { status: 'submitted' };
 }
 
