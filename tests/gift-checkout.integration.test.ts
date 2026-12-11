@@ -17,6 +17,15 @@ test('covered checkout issues tickets once and records gift, voucher and settlem
   const code=randomUUID();
   const voucher=await prisma.promotionalVoucher.create({data:{codeHash:createHash('sha256').update(code).digest('hex'),currency:'USD',fixedMinor:1000,startsAt:new Date(Date.now()-60000),expiresAt:new Date(Date.now()+1800000),maxUses:1,organizerId:org.id,eventId:event.id}});voucherId=voucher.id;
   const input={eventId:event.id,ticketTierId:tier.id,quantity:1,giftId:gift.id,voucherCode:code,requestKey:randomUUID()};
+  // Insufficient gift funds must roll back voucher consumption and payment creation.
+  await prisma.giftCard.update({where:{id:gift.id},data:{balanceMinor:100}});
+  await assert.rejects(completeCoveredCheckout(buyer.id,input));
+  assert.equal(await prisma.ticket.count({where:{eventId:event.id}}),0);
+  assert.equal((await prisma.promotionalVoucher.findUniqueOrThrow({where:{id:voucher.id}})).uses,0);
+  assert.equal(await prisma.voucherRedemption.count({where:{voucherId:voucher.id}}),0);
+  assert.equal(await prisma.payment.count({where:{userId:buyer.id,eventId:event.id}}),0);
+  assert.equal((await prisma.giftCard.findUniqueOrThrow({where:{id:gift.id}})).balanceMinor,100);
+  await prisma.giftCard.update({where:{id:gift.id},data:{balanceMinor:10000}});
   const first=await completeCoveredCheckout(buyer.id,input);
   const second=await completeCoveredCheckout(buyer.id,input);
   assert.deepEqual(first,second);
