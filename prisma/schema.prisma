@@ -831,6 +831,7 @@ model Merchant {
   status MerchantStatus @default(pending)
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
+  artwork MerchantArtwork[]
   giftProducts MerchantGiftProduct[]
   statusHistory MerchantStatusAudit[]
   invitations MerchantStaffInvitation[]
@@ -944,4 +945,16 @@ model MerchantGiftProduct {
   @@index([merchantId, status])
   @@index([status, kind])
   @@map("merchant_gift_products")
+}
+
+
+model MerchantArtwork {
+  id String @id @default(cuid())
+  merchantId String
+  publicId String @unique
+  url String
+  createdAt DateTime @default(now())
+  merchant Merchant @relation(fields: [merchantId], references: [id], onDelete: Restrict)
+  @@index([merchantId, createdAt])
+  @@map("merchant_artwork")
 }
