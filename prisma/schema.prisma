@@ -831,6 +831,7 @@ model Merchant {
   status MerchantStatus @default(pending)
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
+  statusHistory MerchantStatusAudit[]
   invitations MerchantStaffInvitation[]
   members MerchantMember[]
   branches MerchantBranch[]
@@ -894,4 +895,18 @@ model MerchantStaffInvitation {
   merchant Merchant @relation(fields: [merchantId], references: [id], onDelete: Cascade)
   @@index([merchantId, email])
   @@map("merchant_staff_invitations")
+}
+
+
+model MerchantStatusAudit {
+  id String @id @default(cuid())
+  merchantId String
+  actorId String
+  previousStatus MerchantStatus
+  newStatus MerchantStatus
+  reason String
+  createdAt DateTime @default(now())
+  merchant Merchant @relation(fields: [merchantId], references: [id], onDelete: Restrict)
+  @@index([merchantId, createdAt])
+  @@map("merchant_status_audits")
 }
