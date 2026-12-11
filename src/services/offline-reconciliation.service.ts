@@ -25,10 +25,9 @@ export async function reconcileOfflineScan(userId:string, manifestId:string, env
         if(device.revokedAt || device.staff.status!=='active' || event.status!=='published' || (event.settings as Record<string,unknown>)?.offlineAdmissionEnabled!==true) reason='Authorization changed';
         else if(scan.capturedAt>Date.now() || Date.now()>audit.expiresAt.getTime()+24*60*60*1000) reason='Capture or synchronization time outside policy';
         else {
-          const candidates=await tx.ticket.findMany({where:{eventId:event.id},select:{id:true,qrCodeSecret:true},take:100001});
-          if(candidates.length>100000) throw new Error('Reconciliation capacity exceeded');
-          const ticket=candidates.find(t=>hashAdmissionCredential(signQrPayload(t.qrCodeSecret))===scan.credentialHash);
-          if(ticket){
+          const association=await tx.offlineManifestCredential.findUnique({where:{manifestId_credentialHash:{manifestId,credentialHash:scan.credentialHash}}});
+          const ticket=association?await tx.ticket.findFirst({where:{id:association.ticketId,eventId:event.id},select:{id:true,qrCodeSecret:true}}):null;
+          if(ticket && hashAdmissionCredential(signQrPayload(ticket.qrCodeSecret))===scan.credentialHash){
             ticketId=ticket.id;
             const claimed=await tx.ticket.updateMany({where:{id:ticket.id,status:'valid',NOT:{listing:{is:{status:{in:['active','reserved']}}}}},data:{status:'used',usedAt:new Date()}});
             if(claimed.count===1){
