@@ -34,3 +34,13 @@ export async function consumeDeviceProof(scope:{eventId:string;staffId:string;de
   const claimed=await prisma.offlineDeviceChallenge.updateMany({where:{id:challengeId,consumedAt:null,expiresAt:{gt:new Date()},device:{revokedAt:null,staff:{status:'active'}}},data:{consumedAt:new Date()}});
   return claimed.count===1;
 }
+
+export async function revokeOfflineDevice(eventId:string,userId:string,deviceId:string) {
+  // Device owners can revoke their own devices even after staff access is removed.
+  const result=await prisma.offlineDevice.updateMany({
+    where:{id:deviceId,revokedAt:null,staff:{eventId,userId}},
+    data:{revokedAt:new Date()}
+  });
+  if(result.count!==1) throw denied();
+  return {revoked:true};
+}
