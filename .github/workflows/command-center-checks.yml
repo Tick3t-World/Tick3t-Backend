@@ -1,0 +1,19 @@
+name: Backend build verification
+on:
+  pull_request:
+  push:
+    branches: [feat/command-center-security]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci --include=dev --no-audit --no-fund
+      - run: npm run db:generate
+      - run: npm run typecheck
+      - run: npm run build

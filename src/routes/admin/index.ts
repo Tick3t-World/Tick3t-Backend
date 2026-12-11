@@ -11,6 +11,51 @@ export default async function adminRoutes(fastify: FastifyInstance) {
     if (!reply.sent) await requireRole('admin')(request, reply);
   });
 
+  // Dedicated permission gate for new management routes. Disabled unless explicitly configured.
+  async function commandCenterAccess(request: import('fastify').FastifyRequest, reply: import('fastify').FastifyReply) {
+    reply.header('Cache-Control', 'no-store');
+    const prisma = (await import('../../lib/prisma')).default;
+    const role = await prisma.userRole.findUnique({ where: { userId: request.user!.sub }, select: { role: true } });
+    const allowed = (process.env.COMMAND_CENTER_STAFF_IDS ?? '').split(',').map(id => id.trim()).filter(Boolean);
+    if (role?.role !== 'admin' || !allowed.includes(request.user!.sub)) return reply.code(403).send({ error: 'Command Center access denied' });
+    request.log.info({ actorId: request.user!.sub, operation: 'command_center_read', route: request.routeOptions.url }, 'Management access');
+  }
+
+  // Read-only Command Center overview. Monetary amounts remain grouped by currency.
+  fastify.get('/command-center/overview', { preHandler: commandCenterAccess }, async () => {
+    const prisma = (await import('../../lib/prisma')).default;
+    const [users, organizers, events, tickets, pendingOrganizers, pendingPayouts, openFlags, payments] = await Promise.all([
+      prisma.user.count(),
+      prisma.organizerProfile.count(),
+      prisma.event.count({ where: { status: 'published' } }),
+      prisma.ticket.count(),
+      prisma.organizerProfile.count({ where: { verificationStatus: 'pending' } }),
+      prisma.payout.count({ where: { status: 'pending' } }),
+      prisma.flaggedTicket.count({ where: { status: 'open' } }),
+      prisma.payment.groupBy({ by: ['currency'], where: { status: 'completed' }, _sum: { amount: true, platformFeeAmount: true }, _count: { _all: true } }),
+    ]);
+    return { generatedAt: new Date().toISOString(), users, organizers, publishedEvents: events, ticketRecords: tickets, pendingOrganizers, pendingPayouts, openFlags, completedPayments: payments.map(p => ({ currency: p.currency, gross: p._sum.amount?.toString() ?? '0', recordedFees: p._sum.platformFeeAmount?.toString() ?? null, count: p._count._all })) };
+  });
+
+  // Separate read-only management endpoints; never serialize full user or ticket records.
+  const managementQuery = z.object({ page: z.coerce.number().int().min(1).max(10000).default(1), limit: z.coerce.number().int().min(1).max(100).default(25) });
+  fastify.get('/command-center/:resource', { preHandler: commandCenterAccess }, async (request) => {
+    const prisma = (await import('../../lib/prisma')).default;
+    const { resource } = z.object({ resource: z.enum(['users', 'organizers', 'events', 'tickets', 'payments', 'payouts', 'marketplace', 'scans', 'flags', 'nfts']) }).parse(request.params);
+    const { page, limit } = managementQuery.parse(request.query);
+    const pagination = { skip: (page - 1) * limit, take: limit };
+    if (resource === 'users') return { page, limit, items: await prisma.user.findMany({ ...pagination, orderBy: [{ createdAt: 'desc' }, { id: 'asc' }], select: { id: true, createdAt: true, emailVerifiedAt: true, profile: { select: { displayName: true } }, role: { select: { role: true } } } }) };
+    if (resource === 'organizers') return { page, limit, items: await prisma.organizerProfile.findMany({ ...pagination, orderBy: [{ createdAt: 'desc' }, { id: 'asc' }], select: { id: true, businessName: true, verificationStatus: true, createdAt: true } }) };
+    if (resource === 'events') return { page, limit, items: await prisma.event.findMany({ ...pagination, orderBy: [{ createdAt: 'desc' }, { id: 'asc' }], select: { id: true, title: true, status: true, startsAt: true, locationCountry: true, totalCapacity: true, organizerId: true } }) };
+    if (resource === 'payments') return { page, limit, items: await prisma.payment.findMany({ ...pagination, orderBy: [{ createdAt: 'desc' }, { id: 'asc' }], select: { id: true, eventId: true, amount: true, currency: true, paymentMethod: true, status: true, platformFeeAmount: true, createdAt: true } }) };
+    if (resource === 'payouts') return { page, limit, items: await prisma.payout.findMany({ ...pagination, orderBy: [{ requestedAt: 'desc' }, { id: 'asc' }], select: { id: true, recipientType: true, amount: true, currency: true, method: true, status: true, requestedAt: true } }) };
+    if (resource === 'marketplace') return { page, limit, items: await prisma.marketplaceListing.findMany({ ...pagination, orderBy: [{ listedAt: 'desc' }, { id: 'asc' }], select: { id: true, ticketId: true, askingPrice: true, currency: true, status: true, listedAt: true } }) };
+    if (resource === 'scans') return { page, limit, items: await prisma.scanLog.findMany({ ...pagination, orderBy: [{ createdAt: 'desc' }, { id: 'asc' }], select: { id: true, eventId: true, result: true, createdAt: true, syncedAt: true } }) };
+    if (resource === 'flags') return { page, limit, items: await prisma.flaggedTicket.findMany({ ...pagination, orderBy: { id: 'desc' }, select: { id: true, eventId: true, ticketId: true, status: true, priority: true } }) };
+    if (resource === 'nfts') return { page, limit, items: await prisma.ticket.findMany({ ...pagination, where: { tonNftAddress: { not: null } }, orderBy: [{ createdAt: 'desc' }, { id: 'asc' }], select: { id: true, eventId: true, tonNftAddress: true, tonTxHash: true, status: true } }) };
+    return { page, limit, items: await prisma.ticket.findMany({ ...pagination, orderBy: [{ createdAt: 'desc' }, { id: 'asc' }], select: { id: true, eventId: true, ticketTierId: true, status: true, category: true, createdAt: true, usedAt: true } }) };
+  });
+
   // GET /admin/stats
   fastify.get('/stats', async () => adminService.getPlatformStats());
 
