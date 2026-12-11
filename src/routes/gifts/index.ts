@@ -1,5 +1,6 @@
 import { FastifyInstance } from 'fastify';
 import { z } from 'zod';
+import { previewVoucher } from '../../services/voucher.service';
 import { authenticate } from '../../middleware/authenticate';
 import { getGiftWallet, claimGiftCard, listUnclaimedGifts, recoverReceivedGift, prepareGiftQuote, getGiftCatalogue } from '../../services/gift-card.service';
 
@@ -9,6 +10,7 @@ export default async function giftRoutes(app: FastifyInstance) {
     reply.header('Cache-Control', 'private, no-store');
     return payload;
   });
+  app.post('/vouchers/preview', { config: { rateLimit: { max: 10, timeWindow: '1 minute' } } }, async request => previewVoucher(request.user!.sub, request.body));
   app.get('/catalogue', async () => getGiftCatalogue());
   app.post('/quote', async request => prepareGiftQuote(request.body));
   app.get('/wallet', async request => getGiftWallet(request.user!.sub));
