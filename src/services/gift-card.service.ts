@@ -125,3 +125,17 @@ export function prepareGiftQuote(input: unknown) {
     finalChargeMinor: null,
   };
 }
+
+
+// Discovery is deliberately limited to published future events.
+// Eligibility for actual stored-value issuance remains a separate policy.
+export async function getGiftCatalogue() {
+  const events = await prisma.event.findMany({
+    where: { status: 'published', startsAt: { gt: new Date() } },
+    orderBy: [{ startsAt: 'asc' }, { id: 'asc' }],
+    take: 100,
+    select: { id: true, title: true, startsAt: true, organizer: { select: { id: true, businessName: true } } },
+  });
+  const organizers = Array.from(new Map(events.map(e => [e.organizer.id, e.organizer])).values());
+  return { events, organizers, restrictedPurchasesAvailable: false };
+}
