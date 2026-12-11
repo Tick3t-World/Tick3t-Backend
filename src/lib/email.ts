@@ -93,3 +93,17 @@ export function vouchInviteTemplate(staffName: string, eventName: string, eventC
     `,
   };
 }
+
+
+export function giftReceivedTemplate(opts: { currency: string; amountMinor: number; message?: string | null }) {
+  const escape = (value: string) => value.replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch] ?? ch));
+  const amount = opts.currency + ' ' + (opts.amountMinor / 100).toFixed(2);
+  const url = new URL('/marketplace/gift-cards-vouchers', config.frontendUrl).toString();
+  return {
+    subject: 'Someone sent you a Tick3t gift card!',
+    html: '<h2>Give an experience. Receive a memory.</h2><p>You received a Tick3t gift card worth <strong>' + escape(amount) + '</strong>.</p>' +
+      (opts.message ? '<p>' + escape(opts.message) + '</p>' : '') +
+      '<p>Sign in or create an account with this email address, verify your email, then open My gift cards to claim your gift.</p><p><a href="' + escape(url) + '">Open Tick3t gifting</a></p>',
+    text: 'You received a Tick3t gift card worth ' + amount + '.\n' + (opts.message ?? '') + '\nVerify your account email and open My gift cards: ' + url,
+  };
+}
