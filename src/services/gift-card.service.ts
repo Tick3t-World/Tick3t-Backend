@@ -1,5 +1,6 @@
 import { createHash, randomBytes } from 'crypto';
 import { z } from 'zod';
+import { Prisma } from '@prisma/client';
 import prisma from '../lib/prisma';
 
 const unavailable = () => Object.assign(new Error('Gift code is invalid or unavailable'), { statusCode: 400 });
@@ -44,7 +45,8 @@ const giftMetadata = z.object({
 // Internal fulfillment only. Callers must first verify payment with the provider.
 // The code is returned only to the trusted delivery caller, never to a wallet API.
 export async function issueVerifiedGift(paymentId: string) {
-  return prisma.$transaction(async tx => {
+  try {
+    return await prisma.$transaction(async tx => {
     const payment = await tx.payment.findUnique({ where: { id: paymentId } });
     if (!payment || payment.status !== 'completed') throw new Error('Gift payment is not confirmed');
     const meta = giftMetadata.parse(payment.metadataJson);
@@ -61,5 +63,13 @@ export async function issueVerifiedGift(paymentId: string) {
       entries: { create: { operationKey: 'issue:' + paymentId, deltaMinor: minor, kind: 'issue' } },
     } });
     return { id: card.id, code };
-  });
+    });
+  } catch (error) {
+    // A concurrent fulfillment can win the unique paymentId constraint.
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+      const existing = await prisma.giftCard.findUnique({ where: { paymentId } });
+      if (existing) return { id: existing.id, code: null };
+    }
+    throw error;
+  }
 }
