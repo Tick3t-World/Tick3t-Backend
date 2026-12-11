@@ -218,6 +218,8 @@ model User {
 
   voucherRedemptions VoucherRedemption[]
 
+  merchantMemberships MerchantMember[]
+
   @@map("users")
 }
 
@@ -806,4 +808,55 @@ model VoucherRedemption {
 
   @@unique([voucherId, userId])
   @@map("voucher_redemptions")
+}
+
+
+enum MerchantStatus {
+  pending
+  verified
+  suspended
+}
+
+enum MerchantMemberRole {
+  owner
+  manager
+  cashier
+}
+
+model Merchant {
+  id String @id @default(cuid())
+  legalName String
+  displayName String
+  country String
+  status MerchantStatus @default(pending)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  members MerchantMember[]
+  branches MerchantBranch[]
+  @@map("merchants")
+}
+
+model MerchantMember {
+  id String @id @default(cuid())
+  merchantId String
+  userId String
+  role MerchantMemberRole
+  active Boolean @default(true)
+  merchant Merchant @relation(fields: [merchantId], references: [id])
+  user User @relation(fields: [userId], references: [id])
+  @@unique([merchantId, userId])
+  @@index([userId, active])
+  @@map("merchant_members")
+}
+
+model MerchantBranch {
+  id String @id @default(cuid())
+  merchantId String
+  name String
+  address String
+  active Boolean @default(true)
+  createdAt DateTime @default(now())
+  merchant Merchant @relation(fields: [merchantId], references: [id])
+  @@index([merchantId, active])
+  @@map("merchant_branches")
 }
