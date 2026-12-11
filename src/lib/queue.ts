@@ -75,6 +75,14 @@ export async function dispatchEmail(data: {
   await q.add('send', data, { attempts: 3, backoff: { type: 'exponential', delay: 2000 } });
 }
 
+// Stable job identity prevents duplicate initial gift notifications on callback retries.
+export async function dispatchGiftNotification(giftId: string, data: { to: string; subject: string; html: string; text?: string }) {
+  const q = emailQueue();
+  if (!q) return { queued: false };
+  await q.add('send', data, { jobId: 'gift-initial-' + giftId, attempts: 5, backoff: { type: 'exponential', delay: 5000 }, removeOnComplete: false, removeOnFail: false });
+  return { queued: true };
+}
+
 export async function dispatchTonMint(data: {
   ticketId: string;
   ownerWalletAddress: string;
