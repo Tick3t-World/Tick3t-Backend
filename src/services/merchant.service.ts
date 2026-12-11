@@ -45,3 +45,36 @@ export async function createMerchantBranch(userId:string,merchantId:string,raw:u
   return tx.merchantBranch.create({data:{...data,merchantId}});
  },{isolationLevel:'Serializable'});
 }
+
+
+// Owners alone manage staff privileges. Invitations will require explicit acceptance
+// before this internal operation is invoked by an invitation service.
+export async function assignMerchantStaff(ownerId:string,merchantId:string,raw:unknown) {
+ const data=z.object({userId:z.string().min(1).max(128),role:z.enum(['manager','cashier']),branchIds:z.array(z.string().min(1).max(128)).min(1).max(100)}).strict().parse(raw);
+ const branchIds=[...new Set(data.branchIds)];
+ return prisma.$transaction(async tx=>{
+  const owner=await tx.merchantMember.findUnique({where:{merchantId_userId:{merchantId,userId:ownerId}},include:{merchant:true}});
+  if(!owner?.active||owner.role!=='owner'||owner.merchant.status==='suspended'||data.userId===ownerId)throw forbidden();
+  const user=await tx.user.findUnique({where:{id:data.userId},select:{emailVerifiedAt:true}});
+  if(!user?.emailVerifiedAt)throw forbidden();
+  const branches=await tx.merchantBranch.count({where:{id:{in:branchIds},merchantId,active:true}});
+  if(branches!==branchIds.length)throw forbidden();
+  const existing=await tx.merchantMember.findUnique({where:{merchantId_userId:{merchantId,userId:data.userId}}});
+  if(existing?.role==='owner')throw forbidden();
+  const member=await tx.merchantMember.upsert({where:{merchantId_userId:{merchantId,userId:data.userId}},create:{merchantId,userId:data.userId,role:data.role},update:{role:data.role,active:true}});
+  await tx.merchantBranchAssignment.deleteMany({where:{memberId:member.id,merchantId}});
+  await tx.merchantBranchAssignment.createMany({data:branchIds.map(branchId=>({memberId:member.id,branchId,merchantId}))});
+  return {id:member.id,role:member.role,branchIds};
+ },{isolationLevel:'Serializable'});
+}
+
+export async function revokeMerchantStaff(ownerId:string,merchantId:string,memberId:string) {
+ return prisma.$transaction(async tx=>{
+  const owner=await tx.merchantMember.findUnique({where:{merchantId_userId:{merchantId,userId:ownerId}}});
+  if(!owner?.active||owner.role!=='owner')throw forbidden();
+  const result=await tx.merchantMember.updateMany({where:{id:memberId,merchantId,role:{not:'owner'}},data:{active:false}});
+  if(result.count!==1)throw forbidden();
+  await tx.merchantBranchAssignment.deleteMany({where:{memberId,merchantId}});
+  return {status:'revoked'};
+ },{isolationLevel:'Serializable'});
+}
