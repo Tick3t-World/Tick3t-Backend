@@ -2,7 +2,7 @@ import { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { previewVoucher } from '../../services/voucher.service';
 import { authenticate } from '../../middleware/authenticate';
-import { getGiftWallet, claimGiftCard, listUnclaimedGifts, recoverReceivedGift, prepareGiftQuote, getGiftCatalogue, getVoucherTicketTiers } from '../../services/gift-card.service';
+import { getGiftWallet, claimGiftCard, listUnclaimedGifts, recoverReceivedGift, prepareGiftQuote, getGiftCatalogue, getVoucherTicketTiers, previewGiftSpend } from '../../services/gift-card.service';
 
 export default async function giftRoutes(app: FastifyInstance) {
   app.addHook('preHandler', authenticate);
@@ -13,6 +13,7 @@ export default async function giftRoutes(app: FastifyInstance) {
   app.post('/vouchers/preview', { config: { rateLimit: { max: 10, timeWindow: '1 minute' } } }, async request => previewVoucher(request.user!.sub, request.body));
   app.get('/catalogue/:eventId/tiers', async request => getVoucherTicketTiers(z.object({ eventId: z.string().min(1).max(128) }).parse(request.params).eventId));
   app.get('/catalogue', async () => getGiftCatalogue());
+  app.post('/spend/preview', { config: { rateLimit: { max: 10, timeWindow: '1 minute' } } }, async request => previewGiftSpend(request.user!.sub, request.body));
   app.post('/quote', async request => prepareGiftQuote(request.body));
   app.get('/wallet', async request => getGiftWallet(request.user!.sub));
   app.get('/unclaimed', async request => ({ gifts: await listUnclaimedGifts(request.user!.sub) }));
