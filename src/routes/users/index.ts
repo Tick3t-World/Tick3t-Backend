@@ -1,4 +1,5 @@
 import { FastifyInstance } from 'fastify';
+import partyAnimalRoutes from './party-animals';
 import { z } from 'zod';
 import { authenticate } from '../../middleware/authenticate';
 import prisma from '../../lib/prisma';
@@ -6,6 +7,7 @@ import * as userService from '../../services/user.service';
 
 export default async function userRoutes(fastify: FastifyInstance) {
   fastify.addHook('preHandler', authenticate);
+  await fastify.register(partyAnimalRoutes, { prefix: '/me/party-animals' });
 
   // GET /users/me
   fastify.get('/me', async (request) => {

@@ -211,6 +211,10 @@ model User {
   apiKeys             ApiKey[]
   webhooks            Webhook[]
   reviews             EventReview[]
+  partyInvites        PartyInvite[]
+  partyConnectionsFirst PartyConnection[] @relation("PartyConnectionFirst")
+  partyConnectionsSecond PartyConnection[] @relation("PartyConnectionSecond")
+  partyEventShares    PartyEventShare[]
   organizerFollows    OrganizerFollow[]
   savedEvents         SavedEvent[]
   waitlistEntries     WaitlistEntry[]
@@ -341,6 +345,7 @@ model Event {
   reviews         EventReview[]
   waitlist        WaitlistEntry[]
   savedBy         SavedEvent[]
+  partyShares     PartyEventShare[]
 
   giftCards GiftCard[]
 
@@ -1305,4 +1310,38 @@ model SavedEvent {
   @@id([userId, eventId])
   @@index([eventId])
   @@map("saved_events")
+}
+
+model PartyInvite {
+  tokenHash String   @id
+  inviterId String
+  expiresAt DateTime
+  usedAt    DateTime?
+  inviter   User     @relation(fields: [inviterId], references: [id], onDelete: Cascade)
+
+  @@index([inviterId])
+  @@map("party_invites")
+}
+
+model PartyConnection {
+  firstUserId  String
+  secondUserId String
+  createdAt    DateTime @default(now())
+  firstUser    User     @relation("PartyConnectionFirst", fields: [firstUserId], references: [id], onDelete: Cascade)
+  secondUser   User     @relation("PartyConnectionSecond", fields: [secondUserId], references: [id], onDelete: Cascade)
+
+  @@id([firstUserId, secondUserId])
+  @@index([secondUserId])
+  @@map("party_connections")
+}
+
+model PartyEventShare {
+  userId  String
+  eventId String
+  user    User  @relation(fields: [userId], references: [id], onDelete: Cascade)
+  event   Event @relation(fields: [eventId], references: [id], onDelete: Cascade)
+
+  @@id([userId, eventId])
+  @@index([eventId])
+  @@map("party_event_shares")
 }
