@@ -210,7 +210,7 @@ export function formatMarketplaceListing(l: any) {
     eventDate: event.startsAt ? formatDate(new Date(event.startsAt)) : null,
     eventTime: event.startsAt ? formatTime(new Date(event.startsAt)) : null,
     eventCity: event.locationCity ?? null,
-    currency: tier.currency ?? "USD",
+    currency: l.currency ?? "USD",
     eventLocation: event.venueName ?? event.locationCity ?? null,
     eventImage: event.coverImageUrl ?? null,
     eventCategory: event.category ?? null,
@@ -218,6 +218,7 @@ export function formatMarketplaceListing(l: any) {
     // Tier info
     tierName: tier.name ?? null,
     originalPrice: tier.price ? Number(tier.price) : null,
+    sandboxResaleEligible: l.currency === "USD" && !ticket.tonNftAddress,
     resalePrice: Number(l.askingPrice),   // Tick3t mobile: MarketplaceListing.resalePrice
 
     // Seller info

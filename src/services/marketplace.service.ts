@@ -21,8 +21,10 @@ export async function listMarketplace(filters: {
   const { search, category, priceMin, priceMax, city, sortBy = 'date', page = 1, limit = 20 } = filters;
   const skip = (page - 1) * Math.min(limit, 100);
 
+  const now = new Date();
   const where: any = {
     status: 'active',
+    OR: [{ expiresAt: null }, { expiresAt: { gt: now } }],
     ...(priceMin != null || priceMax != null ? {
       askingPrice: {
         ...(priceMin != null && { gte: priceMin }),
@@ -34,6 +36,7 @@ export async function listMarketplace(filters: {
       ...(category && { category }),
       event: {
         status: 'published',
+        startsAt: { gt: now },
         ...(city && { locationCity: { contains: city, mode: 'insensitive' } }),
         ...(search && { title: { contains: search, mode: 'insensitive' } }),
       },

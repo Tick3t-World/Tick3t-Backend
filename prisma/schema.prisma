@@ -457,6 +457,7 @@ model MarketplaceListing {
   ticket  Ticket             @relation(fields: [ticketId], references: [id])
   seller  User               @relation(fields: [sellerId], references: [id])
   offers  MarketplaceOffer[]
+  smileResaleCheckouts SmileResaleCheckout[]
 
   @@index([sellerId])
   @@index([status])
@@ -510,6 +511,7 @@ model Payment {
   retailFundingHold RetailFundingHold?
   giftCheckoutKey GiftCheckoutKey?
   smileTicketCheckout SmileTicketCheckout?
+  smileResaleCheckout SmileResaleCheckout?
   giftCard GiftCard?
 
   voucherRedemption VoucherRedemption?
@@ -1364,4 +1366,18 @@ model SmileTicketCheckout {
 
   @@index([eventId])
   @@map("smile_ticket_checkouts")
+}
+
+model SmileResaleCheckout {
+  paymentId String @id
+  listingId String
+  sellerId String
+  redirectUrl String?
+  resolvedAt DateTime?
+
+  payment Payment @relation(fields: [paymentId], references: [id], onDelete: Restrict)
+  listing MarketplaceListing @relation(fields: [listingId], references: [id], onDelete: Restrict)
+
+  @@index([listingId])
+  @@map("smile_resale_checkouts")
 }

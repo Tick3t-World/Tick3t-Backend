@@ -239,8 +239,11 @@ export async function cancelEvent(eventId: string, organizerId: string, isAdmin 
       throw Object.assign(new Error('Forbidden'), { statusCode: 403 });
     }
 
-    const pending = await tx.smileTicketCheckout.count({ where: { eventId, payment: { status: 'pending' } } });
-    if (pending) {
+    const [pendingPrimary, pendingResale] = await Promise.all([
+      tx.smileTicketCheckout.count({ where: { eventId, payment: { status: 'pending' } } }),
+      tx.smileResaleCheckout.count({ where: { payment: { eventId }, resolvedAt: null } }),
+    ]);
+    if (pendingPrimary || pendingResale) {
       throw Object.assign(new Error('Reconcile pending ticket checkouts before cancelling this event'), { statusCode: 409 });
     }
     return tx.event.update({ where: { id: eventId }, data: { status: 'cancelled' } });

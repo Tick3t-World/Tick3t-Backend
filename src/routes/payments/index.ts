@@ -4,6 +4,7 @@ import { authenticate } from '../../middleware/authenticate';
 import { getSmilePaySandbox, isSmilePayReference } from '../../lib/smilepay';
 import { config } from '../../config';
 import { beginSmileTicketCheckout, getPendingSmileTicketCheckout, refreshSmileTicketCheckout, smileSandboxReturnUrls } from '../../services/smile-ticket-checkout.service';
+import { beginSmileResaleCheckout, listSmileResaleCheckouts, refreshSmileResaleCheckout } from '../../services/smile-resale-checkout.service';
 import * as paymentService from '../../services/payment.service';
 
 export default async function paymentRoutes(fastify: FastifyInstance) {
@@ -46,12 +47,42 @@ export default async function paymentRoutes(fastify: FastifyInstance) {
     return checkout;
   });
 
+  fastify.get('/smilepay/resale', { preHandler: authenticate }, async (request, reply) => {
+    reply.header('Cache-Control', 'private, no-store');
+    return { checkouts: await listSmileResaleCheckouts(request.user!.sub) };
+  });
+
+  fastify.post('/smilepay/resale', {
+    preHandler: authenticate, config: { rateLimit: { max: 8, timeWindow: '1 minute' } },
+  }, async (request, reply) => {
+    const configured = checkoutConfig();
+    if (!configured) return reply.status(503).send({ error: 'Sandbox resale checkout is unavailable' });
+    const input = z.object({
+      listingId: idSchema, priceMinor: z.number().int().min(1).max(9999999999),
+      checkoutKey: z.string().regex(/^[a-zA-Z0-9_-]{16,128}$/),
+    }).strict().parse(request.body);
+    return reply.status(201).send(await beginSmileResaleCheckout(request.user!.sub, input, configured.gateway, configured.urls));
+  });
+
+  fastify.post('/smilepay/resale/:id/check', {
+    preHandler: authenticate, config: { rateLimit: { max: 12, timeWindow: '1 minute' } },
+  }, async (request, reply) => {
+    const configured = checkoutConfig();
+    if (!configured) return reply.status(503).send({ error: 'Sandbox resale checkout is unavailable' });
+    const { id } = z.object({ id: idSchema }).parse(request.params);
+    const checkout = await refreshSmileResaleCheckout({ paymentId: id, payment: { userId: request.user!.sub } }, configured.gateway);
+    if (!checkout) return reply.status(404).send({ error: 'Checkout not found' });
+    return checkout;
+  });
+
   fastify.post('/smilepay/callback', { config: { rateLimit: { max: 60, timeWindow: '1 minute' } } }, async (request, reply) => {
     const configured = checkoutConfig();
     if (!configured) return reply.status(404).send({ error: 'Sandbox ticket checkout is unavailable' });
     const body = z.object({ orderReference: z.string().refine(isSmilePayReference) }).safeParse(request.body);
     if (body.success) {
-      await refreshSmileTicketCheckout({ payment: { providerReference: body.data.orderReference } }, configured.gateway);
+      const criteria = { payment: { providerReference: body.data.orderReference } };
+      const ticketCheckout = await refreshSmileTicketCheckout(criteria, configured.gateway);
+      if (!ticketCheckout) await refreshSmileResaleCheckout(criteria, configured.gateway);
     }
     return reply.status(204).send();
   });

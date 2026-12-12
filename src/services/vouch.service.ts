@@ -139,9 +139,12 @@ export async function validateTicket(opts: {
   // can only produce a single valid result — the one that wins the race gets
   // count=1; all subsequent concurrent scans get count=0 and are treated as used.
   const usedNow = new Date();
-  const claimed = await prisma.ticket.updateMany({
-    where: { id: ticket.id, status: 'valid' },
-    data: { status: 'used', usedAt: usedNow },
+  const claimed = await prisma.$transaction(async tx => {
+    await tx.$queryRaw`SELECT id FROM tickets WHERE id = ${ticket.id} FOR UPDATE`;
+    return tx.ticket.updateMany({
+      where: { id: ticket.id, status: 'valid', qrCodeSecret: ticket.qrCodeSecret, NOT: { listing: { is: { status: 'reserved' } } } },
+      data: { status: 'used', usedAt: usedNow },
+    });
   });
 
   if (claimed.count === 0) {
