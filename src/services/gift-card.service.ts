@@ -314,3 +314,22 @@ export async function confirmGiftFunding(paymentId: string, evidence: unknown) {
   }
   return { giftId: gift.id, status: 'issued' };
 }
+
+// Only the purchaser may move an unreleased, funded gift. The conditional
+// update prevents rescheduling after release or concurrent claiming.
+export async function rescheduleGiftDelivery(userId: string, giftId: string, raw: unknown) {
+  const input = z.object({ deliveryAt: z.string().datetime() }).strict().parse(raw);
+  const now = new Date();
+  const deliveryAt = new Date(input.deliveryAt);
+  const delay = deliveryAt.getTime() - now.getTime();
+  if (delay < 60_000 || delay > 365 * 86400_000) throw unavailable();
+  const result = await prisma.giftCard.updateMany({
+    where: { id: giftId, purchaserId: userId, ownerId: null, revokedAt: null,
+      deliveryAt: { gt: now }, notificationSubmittedAt: null,
+      payment: { status: 'completed' },
+      OR: [{ expiresAt: null }, { expiresAt: { gt: deliveryAt } }] },
+    data: { deliveryAt },
+  });
+  if (result.count !== 1) throw unavailable();
+  return { id: giftId, deliveryAt };
+}
