@@ -1,4 +1,4 @@
-import { randomBytes } from 'crypto';
+import { createHash, randomBytes } from 'crypto';
 import prisma from '../lib/prisma';
 import { generateQrSecret, signQrPayload, generateQrDataUrl } from '../lib/qrcode';
 import { dispatchEmail, dispatchTonMint } from '../lib/queue';
@@ -35,7 +35,7 @@ export async function getUserVault(userId: string, filters: {
       orderBy: { createdAt: 'desc' },
       include: {
         event: { select: { id: true, title: true, startsAt: true, locationCity: true, coverImageUrl: true, venueName: true } },
-        ticketTier: { select: { name: true, tierType: true, price: true, perksJson: true } },
+        ticketTier: { select: { name: true, tierType: true, price: true, currency: true, perksJson: true } },
         listing: { select: { id: true, askingPrice: true, status: true } },
         owner: { include: { profile: { select: { displayName: true, avatarUrl: true } } } },
       },
@@ -277,4 +277,60 @@ export async function getTicketNftMetadata(ticketId: string) {
       { trait_type: 'Seat', value: ticket.seatInfo ?? 'General Admission' },
     ],
   };
+}
+
+export async function getTicketPurchaseStatus(eventId: string, userId: string) {
+  const [event, purchasedQuantity] = await Promise.all([
+    prisma.event.findFirst({ where: { id: eventId, status: 'published' }, include: { ticketTiers: true } }),
+    prisma.ticket.count({ where: { eventId, purchaserId: userId, status: { in: ['valid', 'used', 'transferred'] } } }),
+  ]);
+  if (!event) throw Object.assign(new Error('Event not found'), { statusCode: 404 });
+  return {
+    purchasedQuantity,
+    available: event.ticketTiers.reduce((sum, tier) => sum + tier.remainingSupply, 0),
+  };
+}
+
+type FreeTicketClaim = { eventId: string; ticketTierId: string; userId: string; quantity: number; checkoutKey: string };
+
+export async function claimFreeTickets(claim: FreeTicketClaim) {
+  const { eventId, ticketTierId, userId, quantity, checkoutKey } = claim;
+  const paymentId = 'free_' + createHash('sha256').update(JSON.stringify([userId, eventId, checkoutKey])).digest('hex');
+  return prisma.$transaction(async tx => {
+    await tx.$queryRaw`SELECT id FROM events WHERE id = ${eventId} FOR UPDATE`;
+    const prior = await tx.payment.findUnique({ where: { id: paymentId } });
+    if (prior) {
+      const metadata = prior.metadataJson as { ticketTierId?: string; quantity?: number } | null;
+      if (metadata?.ticketTierId !== ticketTierId || metadata.quantity !== quantity) {
+        throw Object.assign(new Error('Checkout request changed'), { statusCode: 409 });
+      }
+      return { tickets: prior.ticketIdsJson };
+    }
+
+    const event = await tx.event.findFirst({ where: { id: eventId, status: 'published', startsAt: { gt: new Date() } } });
+    const tier = await tx.ticketTier.findFirst({ where: { id: ticketTierId, eventId } });
+    if (!event || !tier) throw Object.assign(new Error('Event or tier is unavailable'), { statusCode: 404 });
+    if (!tier.price.isZero()) throw Object.assign(new Error('This tier requires paid checkout'), { statusCode: 409 });
+    const now = new Date();
+    if ((tier.saleStartsAt && tier.saleStartsAt > now) || (tier.saleEndsAt && tier.saleEndsAt <= now)) {
+      throw Object.assign(new Error('This tier is outside its sale window'), { statusCode: 409 });
+    }
+
+    const settings = event.settings as { purchaseLimitPerAccount?: number } | null;
+    const limit = settings?.purchaseLimitPerAccount;
+    if (typeof limit === 'number' && Number.isInteger(limit) && limit > 0) {
+      const purchased = await tx.ticket.count({ where: { eventId, purchaserId: userId, status: { in: ['valid', 'used', 'transferred'] } } });
+      if (purchased + quantity > limit) throw Object.assign(new Error('Ticket limit reached for this event'), { statusCode: 409 });
+    }
+
+    const issued = await issueTicketsInTransaction(tx, { eventId, ticketTierId, purchaserId: userId, quantity, purchasePrice: 0 }, tier.price);
+    const tickets = issued.map(ticket => ticket.id);
+    await tx.payment.create({
+      data: {
+        id: paymentId, eventId, userId, amount: 0, currency: tier.currency, paymentMethod: 'free',
+        status: 'completed', metadataJson: { type: 'free_ticket_claim', ticketTierId, quantity }, ticketIdsJson: tickets,
+      },
+    });
+    return { tickets };
+  });
 }

@@ -1,0 +1,93 @@
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { test } from 'node:test';
+import { buildApp } from '../src/app';
+import prisma from '../src/lib/prisma';
+import { signAccessToken } from '../src/services/auth.service';
+
+test('central event publishing, preferences, waitlist and free checkout share persisted state', async () => {
+  const suffix = randomUUID();
+  const [organizer, attendee] = await Promise.all([
+    prisma.user.create({ data: { email: `organizer-${suffix}@example.test`, organizerProfile: { create: { businessName: 'Test venue' } } } }),
+    prisma.user.create({ data: { email: `attendee-${suffix}@example.test` } }),
+  ]);
+  const app = await buildApp();
+  const organizerHeaders = { authorization: 'Bearer ' + signAccessToken({ sub: organizer.id, email: organizer.email, role: 'organizer' }) };
+  const attendeeHeaders = { authorization: 'Bearer ' + signAccessToken({ sub: attendee.id, email: attendee.email, role: 'user' }) };
+  let eventId: string | undefined;
+
+  try {
+    const follow = await app.inject({ method: 'PUT', url: `/users/me/following/${organizer.id}`, headers: attendeeHeaders });
+    assert.equal(follow.statusCode, 204, follow.body);
+    const draft = {
+      currentStep: 2, eventData: { title: 'My saved draft' }, ticketDesign: {},
+      generationConfig: {}, ticketFeatures: {}, pricingData: {},
+    };
+    const draftUrl = '/organizers/me/event-draft';
+    const savedDraft = await app.inject({ method: 'PUT', url: draftUrl, headers: organizerHeaders, payload: draft });
+    assert.equal(savedDraft.statusCode, 204, savedDraft.body);
+    const ownDraft = await app.inject({ url: draftUrl, headers: organizerHeaders });
+    assert.deepEqual(ownDraft.json(), { draft });
+    assert.equal((await app.inject({ url: draftUrl, headers: attendeeHeaders })).statusCode, 403);
+
+    const published = await app.inject({
+      method: 'POST', url: '/events/publish', headers: organizerHeaders,
+      payload: {
+        title: `Concert ${suffix}`, startsAt: new Date(Date.now() + 3_600_000).toISOString(),
+        totalCapacity: 3, settings: { purchaseLimitPerAccount: 1 },
+        tiers: [{ name: 'Free', price: 0, totalSupply: 2 }, { name: 'Paid', price: 10, totalSupply: 1 }],
+      },
+    });
+    assert.equal(published.statusCode, 201, published.body);
+    const event = published.json();
+    eventId = event.id;
+    const finishedDraft = await app.inject({ url: draftUrl, headers: organizerHeaders });
+    assert.deepEqual(finishedDraft.json(), { draft: null });
+    const [freeTier, paidTier] = event.tiers;
+    assert.equal(event.available, 3);
+
+    const catalogue = await app.inject({ url: `/events?search=${suffix}` });
+    assert.equal(catalogue.json().events[0].available, 3);
+    const save = await app.inject({ method: 'PUT', url: `/users/me/saved-events/${event.id}`, headers: attendeeHeaders });
+    assert.equal(save.statusCode, 204, save.body);
+    const saved = await app.inject({ url: '/users/me/saved-events', headers: attendeeHeaders });
+    assert.deepEqual(saved.json(), [event.id]);
+    const inbox = await app.inject({ url: '/users/me/notifications', headers: attendeeHeaders });
+    assert.equal(inbox.json().notifications[0].type, 'event_published');
+
+    const waitlistPath = `/events/${event.id}/waitlist/member`;
+    const joined = await app.inject({ method: 'POST', url: waitlistPath, headers: attendeeHeaders, payload: {} });
+    assert.equal(joined.statusCode, 201, joined.body);
+    const waiting = await app.inject({ url: '/events/waitlist', headers: attendeeHeaders });
+    assert.equal(waiting.json()[0].eventId, event.id);
+    const left = await app.inject({ method: 'DELETE', url: waitlistPath, headers: attendeeHeaders });
+    assert.equal(left.statusCode, 204, left.body);
+
+    const claim = (id: string, checkoutKey: string) => app.inject({
+      method: 'POST', url: `/events/${event.id}/claim`, headers: attendeeHeaders,
+      payload: { ticketTierId: id, quantity: 1, checkoutKey },
+    });
+    const checkoutKey = randomUUID();
+    const claims = await Promise.all([claim(freeTier.id, checkoutKey), claim(freeTier.id, checkoutKey)]);
+    for (const result of claims) assert.equal(result.statusCode, 201, result.body);
+    assert.deepEqual(claims[0].json(), claims[1].json());
+    assert.equal((await claim(freeTier.id, randomUUID())).statusCode, 409);
+    assert.equal((await claim(paidTier.id, randomUUID())).statusCode, 409);
+    const [ticketId] = claims[0].json().tickets;
+    const qr = await app.inject({ url: `/tickets/${ticketId}/qr`, headers: attendeeHeaders });
+    assert.equal(qr.statusCode, 200, qr.body);
+    assert.match(qr.json().dataUrl, /^data:image\/png;base64,/);
+    assert.equal((await app.inject({ url: `/tickets/${ticketId}/qr`, headers: organizerHeaders })).statusCode, 403);
+    const status = await app.inject({ url: `/events/${event.id}/purchase-status`, headers: attendeeHeaders });
+    assert.deepEqual(status.json(), { purchasedQuantity: 1, available: 2 });
+  } finally {
+    await app.close();
+    if (eventId) {
+      await prisma.payment.deleteMany({ where: { eventId } });
+      await prisma.ticket.deleteMany({ where: { eventId } });
+      await prisma.event.delete({ where: { id: eventId } });
+    }
+    await prisma.user.deleteMany({ where: { id: { in: [organizer.id, attendee.id] } } });
+    await prisma.$disconnect();
+  }
+});

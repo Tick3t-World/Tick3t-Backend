@@ -1,6 +1,7 @@
 import { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { authenticate } from '../../middleware/authenticate';
+import prisma from '../../lib/prisma';
 import * as userService from '../../services/user.service';
 
 export default async function userRoutes(fastify: FastifyInstance) {
@@ -17,7 +18,14 @@ export default async function userRoutes(fastify: FastifyInstance) {
       displayName: z.string().min(2).max(80).optional(),
       bio: z.string().max(500).optional(),
       phone: z.string().max(20).optional(),
-      tonWalletAddress: z.string().optional(),
+      tonWalletAddress: z.string().max(90).optional(),
+      bannerUrl: z.null().optional(),
+      notificationPreferences: z.object({ events: z.boolean(), resale: z.boolean(), transfers: z.boolean(), marketing: z.boolean() }).optional(),
+      socialHandles: z.object({
+        instagram: z.string().regex(/^[a-zA-Z0-9_.]{1,30}$/).optional(),
+        twitter: z.string().regex(/^[a-zA-Z0-9_]{1,15}$/).optional(),
+      }).strict().optional(),
+      primarySocial: z.enum(['instagram', 'twitter']).nullable().optional(),
     });
     const input = schema.parse(request.body);
     return userService.updateProfile(request.user!.sub, input);
@@ -29,6 +37,73 @@ export default async function userRoutes(fastify: FastifyInstance) {
     if (!data) return reply.status(400).send({ error: 'No file uploaded' });
     const buffer = await data.toBuffer();
     return userService.updateAvatar(request.user!.sub, buffer, data.mimetype);
+  });
+
+  fastify.post('/me/banner', async (request, reply) => {
+    const data = await request.file({ limits: { fileSize: 4 * 1024 * 1024, files: 1 } });
+    if (!data || !['image/jpeg', 'image/png', 'image/webp'].includes(data.mimetype)) {
+      return reply.status(400).send({ error: 'Choose a JPEG, PNG or WebP image' });
+    }
+    return userService.updateBanner(request.user!.sub, await data.toBuffer());
+  });
+
+  fastify.get('/me/following', async request => {
+    const rows = await prisma.organizerFollow.findMany({
+      where: { userId: request.user!.sub },
+      orderBy: { createdAt: 'desc' },
+      select: { organizer: {
+        select: { id: true, businessName: true, businessLogoUrl: true, verificationStatus: true, _count: { select: { followers: true } } },
+      } },
+    });
+    return rows.map(({ organizer }) => ({
+      id: organizer.id, name: organizer.businessName, logo: organizer.businessLogoUrl,
+      verified: organizer.verificationStatus === 'verified', followerCount: organizer._count.followers,
+    }));
+  });
+
+  fastify.put('/me/following/:organizerId', async (request, reply) => {
+    const { organizerId } = request.params as { organizerId: string };
+    const userId = request.user!.sub;
+    if (!(await prisma.organizerProfile.findUnique({ where: { id: organizerId }, select: { id: true } }))) {
+      return reply.status(404).send({ error: 'Organizer not found' });
+    }
+    await prisma.organizerFollow.upsert({
+      where: { userId_organizerId: { userId, organizerId } },
+      create: { userId, organizerId }, update: {},
+    });
+    return reply.status(204).send();
+  });
+
+  fastify.delete('/me/following/:organizerId', async (request, reply) => {
+    const { organizerId } = request.params as { organizerId: string };
+    await prisma.organizerFollow.deleteMany({ where: { userId: request.user!.sub, organizerId } });
+    return reply.status(204).send();
+  });
+
+  fastify.get('/me/saved-events', async request => {
+    const saved = await prisma.savedEvent.findMany({
+      where: { userId: request.user!.sub, event: { status: 'published' } }, select: { eventId: true },
+    });
+    return saved.map(event => event.eventId);
+  });
+
+  fastify.put('/me/saved-events/:eventId', async (request, reply) => {
+    const { eventId } = request.params as { eventId: string };
+    const userId = request.user!.sub;
+    if (!(await prisma.event.findFirst({ where: { id: eventId, status: 'published' }, select: { id: true } }))) {
+      return reply.status(404).send({ error: 'Event not found' });
+    }
+    await prisma.savedEvent.upsert({
+      where: { userId_eventId: { userId, eventId } },
+      create: { userId, eventId }, update: {},
+    });
+    return reply.status(204).send();
+  });
+
+  fastify.delete('/me/saved-events/:eventId', async (request, reply) => {
+    const { eventId } = request.params as { eventId: string };
+    await prisma.savedEvent.deleteMany({ where: { userId: request.user!.sub, eventId } });
+    return reply.status(204).send();
   });
 
   // GET /users/me/notifications

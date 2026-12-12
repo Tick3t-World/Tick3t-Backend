@@ -1,4 +1,6 @@
 import { FastifyInstance } from 'fastify';
+import { Prisma } from '@prisma/client';
+import prisma from '../../lib/prisma';
 import { z } from 'zod';
 import { authenticate } from '../../middleware/authenticate';
 import { requireRole } from '../../middleware/requireRole';
@@ -49,6 +51,43 @@ export default async function organizerRoutes(fastify: FastifyInstance) {
       bankDetails: z.record(z.unknown()).optional(),
     });
     return userService.updateOrganizerProfile(request.user!.sub, schema.parse(request.body));
+  });
+
+  fastify.get('/me/event-draft', { preHandler: requireRole('organizer', 'admin') }, async request => {
+    const profile = await prisma.organizerProfile.findUnique({
+      where: { id: request.user!.sub }, select: { eventDraft: true },
+    });
+    return { draft: profile?.eventDraft ?? null };
+  });
+
+  fastify.put('/me/event-draft', { preHandler: requireRole('organizer', 'admin') }, async (request, reply) => {
+    const draft = z.object({
+      currentStep: z.number().int().min(1).max(6),
+      eventData: z.record(z.string()).refine(value => JSON.stringify(value).length <= 12_000),
+      ticketDesign: z.record(z.unknown()),
+      generationConfig: z.record(z.unknown()),
+      ticketFeatures: z.record(z.unknown()),
+      pricingData: z.record(z.unknown()),
+    }).parse(request.body);
+    await prisma.organizerProfile.update({
+      where: { id: request.user!.sub }, data: { eventDraft: draft as Prisma.InputJsonValue },
+    });
+    return reply.status(204).send();
+  });
+
+  fastify.delete('/me/event-draft', { preHandler: requireRole('organizer', 'admin') }, async (request, reply) => {
+    await prisma.organizerProfile.updateMany({
+      where: { id: request.user!.sub }, data: { eventDraft: Prisma.DbNull },
+    });
+    return reply.status(204).send();
+  });
+
+  fastify.get('/me/events', { preHandler: requireRole('organizer', 'admin') }, async request => {
+    const { page, limit } = z.object({
+      page: z.coerce.number().int().min(1).default(1),
+      limit: z.coerce.number().int().min(1).max(100).default(50),
+    }).parse(request.query);
+    return eventService.listOrganizerInventory(request.user!.sub, page, limit);
   });
 
   // GET /organizers/me/analytics

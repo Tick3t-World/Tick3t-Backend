@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { authenticate, optionalAuthenticate } from '../../middleware/authenticate';
 import { requireRole } from '../../middleware/requireRole';
 import * as eventService from '../../services/event.service';
+import { claimFreeTickets, getTicketPurchaseStatus } from '../../services/ticket.service';
 
 const createEventSchema = z.object({
   title: z.string().min(3).max(200),
@@ -24,7 +25,7 @@ const tierSchema = z.object({
   description: z.string().max(500).optional(),
   tierType: z.enum(['general','vip','early_bird','group','student']).optional(),
   price: z.number().nonnegative(),
-  currency: z.string().default('USD'),
+  currency: z.string().regex(/^[A-Z]{3}$/).default('USD'),
   totalSupply: z.number().int().positive(),
   perks: z.array(z.unknown()).optional(),
   saleStartsAt: z.string().datetime().optional(),
@@ -70,6 +71,27 @@ export default async function eventRoutes(fastify: FastifyInstance) {
     const input = createEventSchema.parse(request.body);
     const event = await eventService.createEvent(request.user!.sub, input);
     return reply.status(201).send(event);
+  });
+
+  fastify.post('/publish', { preHandler: [authenticate, requireRole('organizer', 'admin')] }, async (request, reply) => {
+    const input = createEventSchema.extend({ tiers: z.array(tierSchema).min(1).max(50) }).parse(request.body);
+    const event = await eventService.createPublishedEvent(request.user!.sub, input);
+    return reply.status(201).send(event);
+  });
+
+  fastify.get('/:id/purchase-status', { preHandler: authenticate }, async request => {
+    const { id } = request.params as { id: string };
+    return getTicketPurchaseStatus(id, request.user!.sub);
+  });
+
+  fastify.post('/:id/claim', { preHandler: authenticate }, async (request, reply) => {
+    const { id } = request.params as { id: string };
+    const input = z.object({
+      ticketTierId: z.string().min(1),
+      quantity: z.number().int().min(1).max(10),
+      checkoutKey: z.string().regex(/^[a-zA-Z0-9_-]{16,128}$/),
+    }).parse(request.body);
+    return reply.status(201).send(await claimFreeTickets({ ...input, eventId: id, userId: request.user!.sub }));
   });
 
   // PUT /events/:id — must own the event
@@ -186,6 +208,24 @@ export default async function eventRoutes(fastify: FastifyInstance) {
       update: { rating, comment },
     });
     return reply.status(201).send(review);
+  });
+
+
+  fastify.get('/waitlist', { preHandler: authenticate }, async request => {
+    return eventService.listAccountWaitlist(request.user!.sub);
+  });
+
+  fastify.post('/:id/waitlist/member', { preHandler: authenticate }, async (request, reply) => {
+    const { id } = request.params as { id: string };
+    const { sub, email } = request.user!;
+    return reply.status(201).send(await eventService.joinAccountWaitlist(id, sub, email));
+  });
+
+  fastify.delete('/:id/waitlist/member', { preHandler: authenticate }, async (request, reply) => {
+    const { id } = request.params as { id: string };
+    const prisma = (await import('../../lib/prisma')).default;
+    await prisma.waitlistEntry.deleteMany({ where: { eventId: id, userId: request.user!.sub } });
+    return reply.status(204).send();
   });
 
   fastify.post('/:id/waitlist', { preHandler: optionalAuthenticate }, async (request, reply) => {

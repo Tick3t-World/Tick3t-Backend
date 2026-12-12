@@ -168,6 +168,7 @@ enum NotificationType {
   ticket_purchased
   ticket_transferred
   event_reminder
+  event_published
   payout_processed
   offer_received
   offer_accepted
@@ -210,6 +211,8 @@ model User {
   apiKeys             ApiKey[]
   webhooks            Webhook[]
   reviews             EventReview[]
+  organizerFollows    OrganizerFollow[]
+  savedEvents         SavedEvent[]
   waitlistEntries     WaitlistEntry[]
   notifications       Notification[]
 
@@ -227,6 +230,10 @@ model Profile {
   id             String   @id
   displayName    String?
   avatarUrl      String?
+  bannerUrl      String?
+  notificationPreferences Json @default("{}")
+  socialHandles Json @default("{}")
+  primarySocial String?
   phone          String?
   bio            String?
   tonWalletAddress String?
@@ -258,6 +265,7 @@ model OrganizerProfile {
   contactPhone       String?
   tonWalletAddress   String?
   bankDetails        Json?
+  eventDraft         Json?
   verificationStatus VerificationStatus @default(unverified)
   verifiedAt         DateTime?
   createdAt          DateTime           @default(now())
@@ -265,6 +273,7 @@ model OrganizerProfile {
 
   user   User    @relation(fields: [id], references: [id], onDelete: Cascade)
   events Event[]
+  followers OrganizerFollow[]
 
   giftCards GiftCard[]
 
@@ -331,6 +340,7 @@ model Event {
   webhooks        Webhook[]
   reviews         EventReview[]
   waitlist        WaitlistEntry[]
+  savedBy         SavedEvent[]
 
   giftCards GiftCard[]
 
@@ -1271,4 +1281,28 @@ model OfflineManifestCredential {
   manifest OfflineManifestAudit @relation(fields: [manifestId], references: [id], onDelete: Restrict)
   @@id([manifestId, credentialHash])
   @@map("offline_manifest_credentials")
+}
+
+model OrganizerFollow {
+  userId String
+  organizerId String
+  createdAt DateTime @default(now())
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  organizer OrganizerProfile @relation(fields: [organizerId], references: [id], onDelete: Cascade)
+
+  @@id([userId, organizerId])
+  @@index([organizerId])
+  @@map("organizer_follows")
+}
+
+model SavedEvent {
+  userId String
+  eventId String
+  createdAt DateTime @default(now())
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  event Event @relation(fields: [eventId], references: [id], onDelete: Cascade)
+
+  @@id([userId, eventId])
+  @@index([eventId])
+  @@map("saved_events")
 }

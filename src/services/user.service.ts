@@ -16,6 +16,10 @@ export async function updateProfile(userId: string, input: {
   bio?: string;
   phone?: string;
   tonWalletAddress?: string;
+  bannerUrl?: null;
+  notificationPreferences?: Record<string, boolean>;
+  socialHandles?: Record<string, string>;
+  primarySocial?: string | null;
 }) {
   return prisma.profile.update({
     where: { id: userId },
@@ -26,6 +30,12 @@ export async function updateProfile(userId: string, input: {
 export async function updateAvatar(userId: string, buffer: Buffer, mimeType: string) {
   const { url } = await uploadImage(buffer, 'avatars', userId);
   return prisma.profile.update({ where: { id: userId }, data: { avatarUrl: url } });
+}
+
+export async function updateBanner(userId: string, buffer: Buffer) {
+  const { url } = await uploadImage(buffer, 'banners', userId);
+  await prisma.profile.update({ where: { id: userId }, data: { bannerUrl: url } });
+  return { bannerUrl: url };
 }
 
 export async function getNotifications(userId: string, page = 1, limit = 20) {

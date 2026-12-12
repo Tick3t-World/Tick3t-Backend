@@ -35,13 +35,14 @@ export async function getBalance(userId: string): Promise<{
   const [earnedAgg, reservedAgg] = await Promise.all([
     // Total earned: sum of recipientAmount on completed payments
     prisma.payment.aggregate({
-      where: { recipientId: userId, status: 'completed' },
+      where: { recipientId: userId, currency: 'USD', status: 'completed' },
       _sum: { recipientAmount: true },
     }),
     // Reserved: sum of payout amounts in-flight or already paid out
     prisma.payout.aggregate({
       where: {
         recipientId: userId,
+        currency: 'USD',
         status: { in: ['pending', 'processing', 'completed'] },
       },
       _sum: { amount: true },
@@ -105,11 +106,11 @@ export async function requestPayout(userId: string, input: {
     // Re-compute balance inside the transaction so concurrent requests serialize
     const [earnedAgg, reservedAgg] = await Promise.all([
       tx.payment.aggregate({
-        where: { recipientId: userId, status: 'completed' },
+        where: { recipientId: userId, currency: 'USD', status: 'completed' },
         _sum: { recipientAmount: true },
       }),
       tx.payout.aggregate({
-        where: { recipientId: userId, status: { in: ['pending', 'processing', 'completed'] } },
+        where: { recipientId: userId, currency: 'USD', status: { in: ['pending', 'processing', 'completed'] } },
         _sum: { amount: true },
       }),
     ]);

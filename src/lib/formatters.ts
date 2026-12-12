@@ -81,6 +81,7 @@ export function formatEvent(e: any) {
     price: lowestTier ? Number(lowestTier.price) : 0, // Tick3t mobile: Event.price
     available: totalRemaining,                    // Tick3t mobile: Event.available
     total: totalCapacity,                         // Tick3t mobile: Event.total
+    waitlistCount: e._count?.waitlist ?? 0,
     attendees: (e._count?.tickets ?? e.totalSold ?? 0), // Tick3t mobile: Event.attendees
 
     // Organizer info flattened
@@ -88,7 +89,9 @@ export function formatEvent(e: any) {
     organizerName: e.organizer?.businessName ?? null,
     organizerLogoUrl: e.organizer?.businessLogoUrl ?? null,
     organizerContactEmail: e.organizer?.contactEmail ?? null,
-    isVerifiedOrganizer: e.organizer?.isVerified ?? false, // Tick3t mobile: Event.isVerifiedOrganizer
+    isVerifiedOrganizer: e.organizer?.verificationStatus === "verified", // Tick3t mobile: Event.isVerifiedOrganizer
+
+    purchaseLimitPerAccount: e.settings?.purchaseLimitPerAccount,
 
     // Metadata arrays
     tags: Array.isArray(e.tagsJson) ? e.tagsJson : [],
@@ -149,6 +152,10 @@ export function formatPurchasedTicket(t: any) {
     // Raw fields
     id: t.id,
     ticketCode: t.ticketCode,
+    category: t.category,
+    currency: tier.currency ?? null,
+    eventStartsAt: startsAt,
+    purchasePrice: t.purchasePrice == null ? null : Number(t.purchasePrice),
     tonNftAddress: t.tonNftAddress ?? null,
     seatInfo: t.seatInfo ?? null,
     status: t.status,
@@ -159,7 +166,7 @@ export function formatPurchasedTicket(t: any) {
     eventTitle: event.title ?? null,
     eventDate: startsAt ? formatDate(startsAt) : null,
     eventTime: startsAt ? formatTime(startsAt) : null,
-    eventLocation: event.locationCity ?? event.venueName ?? null,
+    eventLocation: event.venueName ?? event.locationCity ?? null,
     eventImage: event.coverImageUrl ?? null,
 
     // Tier info
@@ -194,14 +201,17 @@ export function formatMarketplaceListing(l: any) {
     ticketId: l.ticketId,
     askingPrice: Number(l.askingPrice),
     status: l.status,
-    createdAt: l.createdAt,
+    createdAt: l.listedAt,
     expiresAt: l.expiresAt ?? null,
 
     // Denormalized event info — Tick3t mobile: MarketplaceListing
-    eventId: event.id ?? null,
+    eventId: ticket.eventId ?? event.id ?? null,
     eventTitle: event.title ?? null,
     eventDate: event.startsAt ? formatDate(new Date(event.startsAt)) : null,
-    eventLocation: event.locationCity ?? event.venueName ?? null,
+    eventTime: event.startsAt ? formatTime(new Date(event.startsAt)) : null,
+    eventCity: event.locationCity ?? null,
+    currency: tier.currency ?? "USD",
+    eventLocation: event.venueName ?? event.locationCity ?? null,
     eventImage: event.coverImageUrl ?? null,
     eventCategory: event.category ?? null,
 
@@ -211,13 +221,13 @@ export function formatMarketplaceListing(l: any) {
     resalePrice: Number(l.askingPrice),   // Tick3t mobile: MarketplaceListing.resalePrice
 
     // Seller info
-    seller: seller.profile?.displayName ?? seller.email ?? null, // Tick3t: seller as string
-    sellerVerified: seller.organizerProfile ? true : false,      // Tick3t: sellerVerified
+    seller: seller.profile?.displayName ?? null,
+    sellerVerified: seller.organizerProfile?.verificationStatus === "verified",      // Tick3t: sellerVerified
     sellerId: l.sellerId,
 
     // Metadata
     quantity: 1,                          // always 1 per listing
-    listed: l.createdAt,                  // Tick3t: MarketplaceListing.listed
+    listed: l.listedAt,                  // Tick3t: MarketplaceListing.listed
     pendingOffers: l._count?.offers ?? 0,
   };
 }

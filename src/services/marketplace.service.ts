@@ -54,9 +54,9 @@ export async function listMarketplace(filters: {
         ticket: {
           include: {
             event: {
-              select: { title: true, startsAt: true, locationCity: true, coverImageUrl: true, category: true },
+              select: { title: true, startsAt: true, locationCity: true, venueName: true, coverImageUrl: true, category: true },
             },
-            ticketTier: { select: { name: true } },
+            ticketTier: { select: { name: true, price: true, currency: true } },
           },
         },
         seller: { include: { profile: { select: { displayName: true, avatarUrl: true } } } },
