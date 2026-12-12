@@ -4,7 +4,7 @@ import { dispatchGiftNotification } from '../lib/queue';
 
 // Only funded, due, unclaimed gifts are eligible. Stable queue IDs deduplicate
 // overlapping reconciliation runs. Submission is not proof of email delivery.
-export async function reconcileScheduledGiftDelivery(now = new Date()) {
+export async function reconcileScheduledGiftDelivery(now = new Date(), dispatch: typeof dispatchGiftNotification = dispatchGiftNotification) {
   const cards = await prisma.giftCard.findMany({
     where: { deliveryAt: { lte: now }, ownerId: null, revokedAt: null,
       notificationSubmittedAt: null, payment: { status: 'completed' },
@@ -13,7 +13,7 @@ export async function reconcileScheduledGiftDelivery(now = new Date()) {
   });
   for (const card of cards) {
     try {
-      const result = await dispatchGiftNotification(card.id, {
+      const result = await dispatch(card.id, {
         to: card.recipientEmail,
         ...giftReceivedTemplate({ currency: card.currency, amountMinor: card.originalMinor, message: card.message }),
       });
