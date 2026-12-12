@@ -45,7 +45,7 @@ export async function buildApp() {
     // In production restrict to known client origins.
     origin: config.isDev
       ? true
-      : [config.frontendUrl, config.vouchUrl].filter(origin => {
+      : [config.frontendUrl, config.vouchUrl, config.commandCenterUrl].filter(origin => {
           try { return new URL(origin).protocol === 'https:'; }
           catch { return false; }
         }),
