@@ -11,7 +11,7 @@ import { z } from 'zod';
 import { previewCombinedCheckout } from '../../services/gift-checkout.service';
 import { previewVoucher } from '../../services/voucher.service';
 import { authenticate } from '../../middleware/authenticate';
-import { getGiftWallet, claimGiftCard, listUnclaimedGifts, recoverReceivedGift, prepareGiftQuote, getGiftCatalogue, getVoucherTicketTiers, previewGiftSpend, resendGiftNotification } from '../../services/gift-card.service';
+import { getGiftWallet, claimGiftCard, listUnclaimedGifts, recoverReceivedGift, prepareGiftQuote, getGiftCatalogue, getVoucherTicketTiers, previewGiftSpend, resendGiftNotification, rescheduleGiftDelivery } from '../../services/gift-card.service';
 
 export default async function giftRoutes(app: FastifyInstance) {
   app.addHook('preHandler', authenticate);
@@ -76,6 +76,10 @@ export default async function giftRoutes(app: FastifyInstance) {
   app.post('/notify', { config: { rateLimit: { max: 3, timeWindow: '1 hour' } } }, async request => {
     const { giftId } = z.object({ giftId: z.string().min(1).max(128) }).strict().parse(request.body);
     return resendGiftNotification(request.user!.sub, giftId);
+  });
+  app.post('/delivery/reschedule', { config: { rateLimit: { max: 5, timeWindow: '1 minute' } } }, async request => {
+    const { giftId, deliveryAt } = z.object({ giftId: z.string().min(1).max(128), deliveryAt: z.string().datetime() }).strict().parse(request.body);
+    return rescheduleGiftDelivery(request.user!.sub, giftId, { deliveryAt });
   });
   app.get('/wallet', async request => getGiftWallet(request.user!.sub));
   app.get('/unclaimed', async request => ({ gifts: await listUnclaimedGifts(request.user!.sub) }));

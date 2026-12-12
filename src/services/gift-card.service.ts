@@ -4,15 +4,17 @@ import { Prisma } from '@prisma/client';
 import { validateGiftPaymentConfirmation } from './gift-payment-verification';
 import prisma from '../lib/prisma';
 
+const released = (now: Date): Prisma.GiftCardWhereInput => ({ OR: [{ deliveryAt: null }, { deliveryAt: { lte: now } }] });
+
 const unavailable = () => Object.assign(new Error('Gift code is invalid or unavailable'), { statusCode: 400 });
 
 export async function getGiftWallet(userId: string) {
   const [received, sent] = await Promise.all([
-    prisma.giftCard.findMany({ where: { ownerId: userId }, orderBy: { createdAt: 'desc' }, take: 100,
+    prisma.giftCard.findMany({ where: { ownerId: userId, AND: [released(new Date())] }, orderBy: { createdAt: 'desc' }, take: 100,
       select: { id: true, currency: true, originalMinor: true, balanceMinor: true, scope: true, brandedProductSnapshot: true, merchantRestrictions: { select: { merchant: { select: { id: true, displayName: true, status: true } } } }, organizerId: true, eventId: true, design: true, message: true, createdAt: true, expiresAt: true, revokedAt: true,
         entries: { orderBy: { createdAt: 'desc' }, take: 50, select: { id: true, deltaMinor: true, kind: true, createdAt: true } } } }),
     prisma.giftCard.findMany({ where: { purchaserId: userId }, orderBy: { createdAt: 'desc' }, take: 100,
-      select: { id: true, recipientEmail: true, ownerId: true, currency: true, originalMinor: true, scope: true, brandedProductSnapshot: true, merchantRestrictions: { select: { merchant: { select: { id: true, displayName: true, status: true } } } }, design: true, createdAt: true, expiresAt: true, revokedAt: true, notificationSubmittedAt: true, notificationFailedAt: true } }),
+      select: { id: true, recipientEmail: true, ownerId: true, currency: true, originalMinor: true, scope: true, brandedProductSnapshot: true, merchantRestrictions: { select: { merchant: { select: { id: true, displayName: true, status: true } } } }, design: true, createdAt: true, expiresAt: true, revokedAt: true, deliveryAt: true, notificationSubmittedAt: true, notificationFailedAt: true } }),
   ]);
   return { received, sent: sent.map(({ ownerId, ...gift }) => ({ ...gift, claimed: ownerId !== null })) };
 }
@@ -24,10 +26,10 @@ export async function claimGiftCard(userId: string, code: string) {
     if (!user?.emailVerifiedAt) throw Object.assign(new Error('Verify your email before claiming a gift'), { statusCode: 403 });
     const card = await tx.giftCard.findUnique({ where: { codeHash } });
     const now = new Date();
-    if (!card || card.recipientEmail.toLowerCase() !== user.email.toLowerCase() || card.revokedAt || (card.expiresAt && card.expiresAt <= now)) throw unavailable();
+    if (!card || card.recipientEmail.toLowerCase() !== user.email.toLowerCase() || card.revokedAt || (card.deliveryAt && card.deliveryAt > now) || (card.expiresAt && card.expiresAt <= now)) throw unavailable();
     if (card.ownerId === userId) return { id: card.id, status: 'claimed' };
     if (card.ownerId) throw unavailable();
-    const result = await tx.giftCard.updateMany({ where: { id: card.id, ownerId: null, revokedAt: null, OR: [{ expiresAt: null }, { expiresAt: { gt: now } }] }, data: { ownerId: userId } });
+    const result = await tx.giftCard.updateMany({ where: { id: card.id, ownerId: null, revokedAt: null, AND: [released(now)], OR: [{ expiresAt: null }, { expiresAt: { gt: now } }] }, data: { ownerId: userId } });
     if (result.count !== 1) throw unavailable();
     await tx.giftCardEntry.create({ data: { giftCardId: card.id, operationKey: 'claim:' + card.id, deltaMinor: 0, kind: 'claim' } });
     return { id: card.id, status: 'claimed' };
@@ -37,6 +39,7 @@ export async function claimGiftCard(userId: string, code: string) {
 
 const giftMetadata = z.object({
   type: z.literal('gift_card'),
+  deliveryAt: z.string().datetime().optional(),
   recipientEmail: z.string().email().max(254),
   design: z.enum(['Signature', 'Celebrate', 'Night out']),
   message: z.string().max(240).optional(),
@@ -70,7 +73,7 @@ export async function issueVerifiedGift(paymentId: string) {
     const card = await tx.giftCard.create({ data: {
       paymentId, purchaserId: payment.userId, recipientEmail: meta.recipientEmail.trim().toLowerCase(),
       codeHash: createHash('sha256').update(code).digest('hex'), currency: payment.currency,
-      originalMinor: minor, balanceMinor: minor, scope: meta.scope, organizerId: meta.organizerId, eventId: meta.eventId, design: meta.design, message: meta.message,
+      originalMinor: minor, balanceMinor: minor, scope: meta.scope, organizerId: meta.organizerId, eventId: meta.eventId, design: meta.design, message: meta.message, deliveryAt: meta.deliveryAt ? new Date(meta.deliveryAt) : null,
       ...(meta.brandedProduct ? {brandedProductSnapshot:meta.brandedProduct} : {}),
       ...(meta.scope === 'multi_store' ? {merchantRestrictions:{create:merchantIds.map(merchantId=>({merchantId}))}} : {}),
       entries: { create: { operationKey: 'issue:' + paymentId, deltaMinor: minor, kind: 'issue' } },
@@ -95,10 +98,10 @@ export async function recoverReceivedGift(userId: string, giftId: string) {
     if (!user?.emailVerifiedAt) throw Object.assign(new Error('Verify your email before claiming a gift'), { statusCode: 403 });
     const card = await tx.giftCard.findUnique({ where: { id: giftId } });
     const now = new Date();
-    if (!card || card.recipientEmail.toLowerCase() !== user.email.toLowerCase() || card.revokedAt || (card.expiresAt && card.expiresAt <= now)) throw unavailable();
+    if (!card || card.recipientEmail.toLowerCase() !== user.email.toLowerCase() || card.revokedAt || (card.deliveryAt && card.deliveryAt > now) || (card.expiresAt && card.expiresAt <= now)) throw unavailable();
     if (card.ownerId === userId) return { id: card.id, status: 'claimed' };
     if (card.ownerId) throw unavailable();
-    const updated = await tx.giftCard.updateMany({ where: { id: giftId, ownerId: null, recipientEmail: card.recipientEmail, revokedAt: null, OR: [{ expiresAt: null }, { expiresAt: { gt: now } }] }, data: { ownerId: userId } });
+    const updated = await tx.giftCard.updateMany({ where: { id: giftId, ownerId: null, recipientEmail: card.recipientEmail, revokedAt: null, AND: [released(now)], OR: [{ expiresAt: null }, { expiresAt: { gt: now } }] }, data: { ownerId: userId } });
     if (updated.count !== 1) throw unavailable();
     await tx.giftCardEntry.create({ data: { giftCardId: giftId, operationKey: 'claim:' + giftId, deltaMinor: 0, kind: 'claim' } });
     return { id: giftId, status: 'claimed' };
@@ -109,7 +112,7 @@ export async function listUnclaimedGifts(userId: string) {
   const user = await prisma.user.findUnique({ where: { id: userId }, select: { email: true, emailVerifiedAt: true } });
   if (!user?.emailVerifiedAt) return [];
   return prisma.giftCard.findMany({
-    where: { recipientEmail: { equals: user.email, mode: 'insensitive' }, ownerId: null, revokedAt: null, OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }] },
+    where: { recipientEmail: { equals: user.email, mode: 'insensitive' }, ownerId: null, revokedAt: null, AND: [released(new Date())], OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }] },
     select: { id: true, currency: true, originalMinor: true, scope: true, brandedProductSnapshot: true, merchantRestrictions: { select: { merchant: { select: { id: true, displayName: true, status: true } } } }, design: true, message: true, createdAt: true, expiresAt: true },
     orderBy: { createdAt: 'desc' }, take: 100,
   });
@@ -126,10 +129,16 @@ export const giftQuoteInput = z.object({
   message: z.string().max(240).optional(),
   scope: z.enum(['universal', 'organizer', 'event']),
   targetId: z.string().min(1).max(128).optional(),
+  deliveryAt: z.string().datetime().optional(),
 }).strict().refine(g => g.scope === 'universal' ? !g.targetId : !!g.targetId, { message: 'Invalid gift target' });
 
 export async function prepareGiftQuote(input: unknown) {
+  // Quote validation only: no payment or scheduled gift is created.
   const gift = giftQuoteInput.parse(input);
+  if (gift.deliveryAt) {
+    const delay = Date.parse(gift.deliveryAt) - Date.now();
+    if (delay < 60_000 || delay > 365 * 86400_000) throw Object.assign(new Error('Choose a delivery time between one minute and one year ahead'), { statusCode: 400 });
+  }
   let targetName: string | null = null;
   if (gift.scope === 'event') {
     const event = await prisma.event.findFirst({ where: { id: gift.targetId, status: 'published', startsAt: { gt: new Date() } }, select: { title: true } });
@@ -148,6 +157,8 @@ export async function prepareGiftQuote(input: unknown) {
     paymentAvailable: false,
     // Do not promise a final charge before provider fees and availability are known.
     finalChargeMinor: null,
+    scheduledDeliveryAvailable: false,
+    scheduledDeliveryPreviewAvailable: true,
   };
 }
 
@@ -191,7 +202,7 @@ export async function previewGiftSpend(userId: string, input: unknown) {
     prisma.ticketTier.findUnique({ where: { id: data.ticketTierId }, include: { event: true } }),
   ]);
   const now = new Date();
-  if (!card || !tier || card.revokedAt || (card.expiresAt && card.expiresAt <= now) ||
+  if (!card || !tier || card.revokedAt || (card.deliveryAt && card.deliveryAt > now) || (card.expiresAt && card.expiresAt <= now) ||
       card.balanceMinor <= 0 || card.currency !== tier.currency ||
       tier.eventId !== data.eventId || tier.event.status !== 'published' || tier.event.startsAt <= now ||
       tier.remainingSupply < data.quantity || (tier.saleStartsAt && tier.saleStartsAt > now) ||
@@ -226,6 +237,7 @@ export async function debitGiftInTransaction(tx: Prisma.TransactionClient, input
     where: { id: input.giftId, ownerId: input.userId, currency: input.currency, revokedAt: null,
       balanceMinor: { gte: input.amountMinor },
       AND: [
+        released(now),
         { OR: [{ expiresAt: null }, { expiresAt: { gt: now } }] },
         { OR: [{ scope: 'universal', organizerId: null, eventId: null },
           { scope: 'organizer', organizerId: input.organizerId, eventId: null },
@@ -244,6 +256,7 @@ export async function debitGiftInTransaction(tx: Prisma.TransactionClient, input
 export async function resendGiftNotification(userId: string, giftId: string) {
   const card = await prisma.giftCard.findFirst({
     where: { id: giftId, purchaserId: userId, ownerId: null, revokedAt: null,
+      AND: [released(new Date())],
       OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }],
       payment: { status: 'completed' } },
     select: { recipientEmail: true, currency: true, originalMinor: true, message: true },
@@ -288,7 +301,7 @@ export async function confirmGiftFunding(paymentId: string, evidence: unknown) {
   // Repeated trusted confirmations can retry queue submission.
   try {
     const card = await prisma.giftCard.findUniqueOrThrow({ where: { id: gift.id } });
-    if (!card.ownerId && !card.revokedAt && (!card.expiresAt || card.expiresAt > new Date())) {
+    if (!card.ownerId && !card.revokedAt && (!card.deliveryAt || card.deliveryAt <= new Date()) && (!card.expiresAt || card.expiresAt > new Date())) {
       const { giftReceivedTemplate } = await import('../lib/email');
       const { dispatchGiftNotification } = await import('../lib/queue');
       const delivery = await dispatchGiftNotification(card.id, { to: card.recipientEmail, ...giftReceivedTemplate({ currency: card.currency, amountMinor: card.originalMinor, message: card.message }) });
@@ -300,4 +313,23 @@ export async function confirmGiftFunding(paymentId: string, evidence: unknown) {
     await prisma.giftCard.update({ where: { id: gift.id }, data: { notificationFailedAt: new Date() } }).catch(() => {});
   }
   return { giftId: gift.id, status: 'issued' };
+}
+
+// Only the purchaser may move an unreleased, funded gift. The conditional
+// update prevents rescheduling after release or concurrent claiming.
+export async function rescheduleGiftDelivery(userId: string, giftId: string, raw: unknown) {
+  const input = z.object({ deliveryAt: z.string().datetime() }).strict().parse(raw);
+  const now = new Date();
+  const deliveryAt = new Date(input.deliveryAt);
+  const delay = deliveryAt.getTime() - now.getTime();
+  if (delay < 60_000 || delay > 365 * 86400_000) throw unavailable();
+  const result = await prisma.giftCard.updateMany({
+    where: { id: giftId, purchaserId: userId, ownerId: null, revokedAt: null,
+      deliveryAt: { gt: now }, notificationSubmittedAt: null,
+      payment: { status: 'completed' },
+      OR: [{ expiresAt: null }, { expiresAt: { gt: deliveryAt } }] },
+    data: { deliveryAt },
+  });
+  if (result.count !== 1) throw unavailable();
+  return { id: giftId, deliveryAt };
 }

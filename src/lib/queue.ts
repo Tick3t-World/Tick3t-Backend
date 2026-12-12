@@ -141,5 +141,22 @@ export function startWorkers(): void {
     await deliverWebhook(job.data);
   }, { connection: conn });
 
+  // Database reconciliation survives process restarts and does not rely on a
+  // browser timer. A stable notification job ID deduplicates across workers.
+  let reconciling = false;
+  const reconcile = async () => {
+    if (reconciling) return;
+    reconciling = true;
+    try {
+      const { reconcileScheduledGiftDelivery } = await import('../services/scheduled-gift-delivery.service');
+      await reconcileScheduledGiftDelivery();
+    } catch {
+      console.warn('[Queue] Scheduled gift reconciliation failed');
+    } finally { reconciling = false; }
+  };
+  const timer = setInterval(() => void reconcile(), 60_000);
+  timer.unref();
+  void reconcile();
+
   console.log('[Queue] Workers started');
 }
