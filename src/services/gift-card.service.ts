@@ -129,6 +129,8 @@ export const giftQuoteInput = z.object({
 }).strict().refine(g => g.scope === 'universal' ? !g.targetId : !!g.targetId, { message: 'Invalid gift target' });
 
 export async function prepareGiftQuote(input: unknown) {
+  // Scheduling is deliberately not accepted by the funding contract yet.
+  // Quote-only capability flags let clients avoid promising unsupported delivery.
   const gift = giftQuoteInput.parse(input);
   let targetName: string | null = null;
   if (gift.scope === 'event') {
@@ -148,6 +150,7 @@ export async function prepareGiftQuote(input: unknown) {
     paymentAvailable: false,
     // Do not promise a final charge before provider fees and availability are known.
     finalChargeMinor: null,
+    scheduledDeliveryAvailable: false,
   };
 }
 
