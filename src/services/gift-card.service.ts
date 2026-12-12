@@ -129,12 +129,16 @@ export const giftQuoteInput = z.object({
   message: z.string().max(240).optional(),
   scope: z.enum(['universal', 'organizer', 'event']),
   targetId: z.string().min(1).max(128).optional(),
+  deliveryAt: z.string().datetime().optional(),
 }).strict().refine(g => g.scope === 'universal' ? !g.targetId : !!g.targetId, { message: 'Invalid gift target' });
 
 export async function prepareGiftQuote(input: unknown) {
-  // Scheduling is deliberately not accepted by the funding contract yet.
-  // Quote-only capability flags let clients avoid promising unsupported delivery.
+  // Quote validation only: no payment or scheduled gift is created.
   const gift = giftQuoteInput.parse(input);
+  if (gift.deliveryAt) {
+    const delay = Date.parse(gift.deliveryAt) - Date.now();
+    if (delay < 60_000 || delay > 365 * 86400_000) throw Object.assign(new Error('Choose a delivery time between one minute and one year ahead'), { statusCode: 400 });
+  }
   let targetName: string | null = null;
   if (gift.scope === 'event') {
     const event = await prisma.event.findFirst({ where: { id: gift.targetId, status: 'published', startsAt: { gt: new Date() } }, select: { title: true } });
@@ -154,6 +158,7 @@ export async function prepareGiftQuote(input: unknown) {
     // Do not promise a final charge before provider fees and availability are known.
     finalChargeMinor: null,
     scheduledDeliveryAvailable: false,
+    scheduledDeliveryPreviewAvailable: true,
   };
 }
 
