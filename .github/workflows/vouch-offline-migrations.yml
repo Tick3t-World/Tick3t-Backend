@@ -1,0 +1,55 @@
+name: Vouch offline migration checks
+on:
+  pull_request:
+  push:
+    branches: [feat/offline-vouch-foundation]
+permissions:
+  contents: read
+jobs:
+  offline-migrations:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: tick3t_offline_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgresql://postgres:postgres@localhost:5432/tick3t_offline_ci
+      SESSION_SECRET: disposable-offline-ci-only
+      NODE_ENV: test
+      VOUCH_OFFLINE_ENABLED: 'false'
+      VOUCH_OFFLINE_RESTART_ENABLED: 'false'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci --include=dev
+      - run: npx prisma validate
+      - run: npm run db:generate
+      - run: npm run build
+      - name: Create disposable baseline without offline tables
+        run: |
+          npx prisma db push --skip-generate
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -c 'DROP TABLE "offline_conflict_reviews", "offline_scan_receipts", "offline_manifest_credentials", "offline_manifest_audits", "offline_device_challenges", "offline_devices";'
+      - name: Apply actual offline SQL migrations in order
+        run: |
+          set -euo pipefail
+          for migration in prisma/migrations/20261211040000_offline_device_registry/migration.sql prisma/migrations/20261211041000_offline_scan_receipts/migration.sql prisma/migrations/20261211042000_offline_conflict_reviews/migration.sql prisma/migrations/20261211043000_offline_manifest_credentials/migration.sql; do
+            psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -1 -f "$migration"
+          done
+      - name: Verify migrated schema matches Prisma
+        run: npx prisma migrate diff --from-url "$DATABASE_URL" --to-schema-datamodel prisma/schema.prisma --exit-code
+      - name: Run regression tests against migrated database
+        run: npm test
