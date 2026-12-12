@@ -938,10 +938,20 @@ enum MerchantGiftProductStatus {
   archived
 }
 
+enum GiftDiscoveryCategory {
+  events
+  dining
+  shopping
+  wellness
+  travel
+  other
+}
+
 model MerchantGiftProduct {
   id String @id @default(cuid())
   merchantId String
   kind MerchantGiftProductKind
+  category GiftDiscoveryCategory @default(other)
   status MerchantGiftProductStatus @default(draft)
   title String
   description String
@@ -962,6 +972,7 @@ model MerchantGiftProduct {
   voucherEntitlements RetailVoucherEntitlement[]
   @@index([merchantId, status])
   @@index([status, kind])
+  @@index([status, category])
   @@map("merchant_gift_products")
 }
 
