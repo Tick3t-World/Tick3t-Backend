@@ -1,9 +1,61 @@
 import { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { authenticate } from '../../middleware/authenticate';
+import { getSmilePaySandbox, isSmilePayReference } from '../../lib/smilepay';
+import { config } from '../../config';
+import { beginSmileTicketCheckout, getPendingSmileTicketCheckout, refreshSmileTicketCheckout, smileSandboxReturnUrls } from '../../services/smile-ticket-checkout.service';
 import * as paymentService from '../../services/payment.service';
 
 export default async function paymentRoutes(fastify: FastifyInstance) {
+  const idSchema = z.string().min(1).max(128);
+  const checkoutConfig = () => {
+    const gateway = getSmilePaySandbox();
+    const urls = smileSandboxReturnUrls(config.frontendUrl, config.apiBaseUrl);
+    return gateway && urls ? { gateway, urls } : null;
+  };
+
+  fastify.get('/smilepay/availability', async () => ({ sandbox: checkoutConfig() !== null }));
+
+  fastify.post('/smilepay/tickets', {
+    preHandler: authenticate, config: { rateLimit: { max: 8, timeWindow: '1 minute' } },
+  }, async (request, reply) => {
+    const configured = checkoutConfig();
+    if (!configured) return reply.status(503).send({ error: 'Sandbox ticket checkout is unavailable' });
+    const input = z.object({
+      eventId: idSchema, ticketTierId: idSchema, quantity: z.number().int().min(1).max(10),
+      checkoutKey: z.string().regex(/^[a-zA-Z0-9_-]{16,128}$/),
+    }).strict().parse(request.body);
+    const checkout = await beginSmileTicketCheckout(request.user!.sub, input, configured.gateway, configured.urls);
+    return reply.status(201).send(checkout);
+  });
+
+  fastify.get('/smilepay/tickets/event/:eventId', { preHandler: authenticate }, async (request, reply) => {
+    reply.header('Cache-Control', 'private, no-store');
+    const { eventId } = z.object({ eventId: idSchema }).parse(request.params);
+    return { checkout: await getPendingSmileTicketCheckout(request.user!.sub, eventId) };
+  });
+
+  fastify.post('/smilepay/tickets/:id/check', {
+    preHandler: authenticate, config: { rateLimit: { max: 12, timeWindow: '1 minute' } },
+  }, async (request, reply) => {
+    const configured = checkoutConfig();
+    if (!configured) return reply.status(503).send({ error: 'Sandbox ticket checkout is unavailable' });
+    const { id } = z.object({ id: idSchema }).parse(request.params);
+    const checkout = await refreshSmileTicketCheckout({ paymentId: id, payment: { userId: request.user!.sub } }, configured.gateway);
+    if (!checkout) return reply.status(404).send({ error: 'Checkout not found' });
+    return checkout;
+  });
+
+  fastify.post('/smilepay/callback', { config: { rateLimit: { max: 60, timeWindow: '1 minute' } } }, async (request, reply) => {
+    const configured = checkoutConfig();
+    if (!configured) return reply.status(404).send({ error: 'Sandbox ticket checkout is unavailable' });
+    const body = z.object({ orderReference: z.string().refine(isSmilePayReference) }).safeParse(request.body);
+    if (body.success) {
+      await refreshSmileTicketCheckout({ payment: { providerReference: body.data.orderReference } }, configured.gateway);
+    }
+    return reply.status(204).send();
+  });
+
   // POST /payments/paynow/initiate
   fastify.post('/paynow/initiate', { preHandler: authenticate }, async (request, reply) => {
     const schema = z.object({
@@ -44,7 +96,7 @@ export default async function paymentRoutes(fastify: FastifyInstance) {
     const { txHash, paymentId } = z.object({ txHash: z.string(), paymentId: z.string() }).parse(request.body);
     const prisma = (await import('../../lib/prisma')).default;
     const payment = await prisma.payment.findUnique({ where: { id: paymentId } });
-    if (!payment || payment.userId !== request.user!.sub) {
+    if (!payment || payment.userId !== request.user!.sub || payment.paymentMethod !== 'ton_crypto' || payment.status !== 'pending') {
       return reply.status(404).send({ error: 'Payment not found' });
     }
     // TON transaction verification — update payment with txHash

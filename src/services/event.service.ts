@@ -231,13 +231,20 @@ export async function publishEvent(eventId: string, organizerId: string) {
 }
 
 export async function cancelEvent(eventId: string, organizerId: string, isAdmin = false) {
-  const event = await prisma.event.findUnique({ where: { id: eventId } });
-  if (!event) throw Object.assign(new Error('Event not found'), { statusCode: 404 });
-  if (!isAdmin && event.organizerId !== organizerId) {
-    throw Object.assign(new Error('Forbidden'), { statusCode: 403 });
-  }
+  return prisma.$transaction(async tx => {
+    await tx.$queryRaw`SELECT id FROM events WHERE id = ${eventId} FOR UPDATE`;
+    const event = await tx.event.findUnique({ where: { id: eventId } });
+    if (!event) throw Object.assign(new Error('Event not found'), { statusCode: 404 });
+    if (!isAdmin && event.organizerId !== organizerId) {
+      throw Object.assign(new Error('Forbidden'), { statusCode: 403 });
+    }
 
-  return prisma.event.update({ where: { id: eventId }, data: { status: 'cancelled' } });
+    const pending = await tx.smileTicketCheckout.count({ where: { eventId, payment: { status: 'pending' } } });
+    if (pending) {
+      throw Object.assign(new Error('Reconcile pending ticket checkouts before cancelling this event'), { statusCode: 409 });
+    }
+    return tx.event.update({ where: { id: eventId }, data: { status: 'cancelled' } });
+  });
 }
 
 // ─── Ticket tiers ─────────────────────────────────────────────────────────────

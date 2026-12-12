@@ -153,10 +153,24 @@ export default async function eventRoutes(fastify: FastifyInstance) {
     await assertEventOwner(id, request.user!.sub, request.user!.role);
     const input = tierSchema.partial().parse(request.body);
     const prisma = (await import('../../lib/prisma')).default;
-    // Verify tier belongs to this event
-    const tier = await prisma.ticketTier.findFirst({ where: { id: tierId, eventId: id } });
-    if (!tier) throw Object.assign(new Error('Tier not found for this event'), { statusCode: 404 });
-    return prisma.ticketTier.update({ where: { id: tierId }, data: input });
+    return prisma.$transaction(async tx => {
+      await tx.$queryRaw`SELECT id FROM events WHERE id = ${id} FOR UPDATE`;
+      await tx.$queryRaw`SELECT id FROM ticket_tiers WHERE id = ${tierId} FOR UPDATE`;
+      const tier = await tx.ticketTier.findFirst({ where: { id: tierId, eventId: id } });
+      if (!tier) throw Object.assign(new Error('Tier not found for this event'), { statusCode: 404 });
+      const { totalSupply, perks, ...updates } = input;
+      const remainingSupply = totalSupply === undefined ? undefined : totalSupply - (tier.totalSupply - tier.remainingSupply);
+      if (remainingSupply !== undefined && remainingSupply < 0) {
+        throw Object.assign(new Error('Capacity cannot fall below issued or reserved tickets'), { statusCode: 409 });
+      }
+      if (perks !== undefined && !perks.every(perk => typeof perk === 'string')) {
+        throw Object.assign(new Error('Ticket perks must be text'), { statusCode: 400 });
+      }
+      return tx.ticketTier.update({
+        where: { id: tierId },
+        data: { ...updates, totalSupply, remainingSupply, ...(perks !== undefined && { perksJson: perks as string[] }) },
+      });
+    });
   });
 
   // DELETE /events/:id/tiers/:tierId — must own the event

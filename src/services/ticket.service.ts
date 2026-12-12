@@ -157,47 +157,61 @@ export async function issueTickets(opts: {
   return tickets;
 }
 
-// Shared transactional primitive for future gift-funded checkout.
-// Caller owns payment validation and post-commit notifications.
-export async function issueTicketsInTransaction(tx: Prisma.TransactionClient, opts: {
-  eventId: string; ticketTierId: string; purchaserId: string; quantity: number; purchasePrice: number;
-}, originalPrice: Prisma.Decimal) {
-  if (!Number.isInteger(opts.quantity) || opts.quantity < 1 || opts.quantity > 10) throw new Error('Invalid ticket quantity');
-    // Atomically claim supply: only decrement if sufficient stock still exists.
-    // This prevents overselling when concurrent payments complete simultaneously.
-    const claimed = await tx.ticketTier.updateMany({
-      where: {
-        id: opts.ticketTierId,
-        eventId: opts.eventId,
-        remainingSupply: { gte: opts.quantity },
+type TicketIssuance = {
+  eventId: string; ticketTierId: string; purchaserId: string; quantity: number;
+  purchasePrice: number | Prisma.Decimal;
+};
+
+export async function reserveTicketStock(tx: Prisma.TransactionClient, eventId: string, ticketTierId: string, quantity: number) {
+  if (!Number.isInteger(quantity) || quantity < 1 || quantity > 10) throw new Error('Invalid ticket quantity');
+  const claimed = await tx.ticketTier.updateMany({
+    where: { id: ticketTierId, eventId, remainingSupply: { gte: quantity } },
+    data: { remainingSupply: { decrement: quantity } },
+  });
+  if (!claimed.count) {
+    throw Object.assign(new Error('Ticket supply exhausted — not enough remaining'), { statusCode: 409 });
+  }
+}
+
+// Caller has already decremented stock for a persisted checkout in this database.
+export async function issueReservedTickets(tx: Prisma.TransactionClient, order: TicketIssuance, originalPrice: Prisma.Decimal) {
+  const tickets = [];
+  for (let i = 0; i < order.quantity; i++) {
+    tickets.push(await tx.ticket.create({
+      data: {
+        eventId: order.eventId,
+        ticketTierId: order.ticketTierId,
+        ownerId: order.purchaserId,
+        purchaserId: order.purchaserId,
+        category: 'concert',
+        qrCodeSecret: generateQrSecret(randomBytes(8).toString('hex')),
+        purchasePrice: order.purchasePrice,
+        originalPrice,
       },
-      data: { remainingSupply: { decrement: opts.quantity } },
-    });
+    }));
+  }
+  return tickets;
+}
 
-    if (claimed.count === 0) {
-      throw Object.assign(new Error('Ticket supply exhausted — not enough remaining'), { statusCode: 409 });
-    }
+export async function issueTicketsInTransaction(tx: Prisma.TransactionClient, order: TicketIssuance, originalPrice: Prisma.Decimal) {
+  await reserveTicketStock(tx, order.eventId, order.ticketTierId, order.quantity);
+  return issueReservedTickets(tx, order, originalPrice);
+}
 
-    // Create tickets
-    const created = [];
-    for (let i = 0; i < opts.quantity; i++) {
-      const qrCodeSecret = generateQrSecret(randomBytes(8).toString('hex'));
-      const ticket = await tx.ticket.create({
-        data: {
-          eventId: opts.eventId,
-          ticketTierId: opts.ticketTierId,
-          ownerId: opts.purchaserId,
-          purchaserId: opts.purchaserId,
-          category: 'concert',
-          qrCodeSecret,
-          purchasePrice: opts.purchasePrice,
-          originalPrice,
-        },
-      });
-      created.push(ticket);
-    }
-    return created;
-
+export async function enforceTicketAccountLimit(tx: Prisma.TransactionClient, event: { id: string; settings: Prisma.JsonValue }, userId: string, quantity: number) {
+  const settings = event.settings as { purchaseLimitPerAccount?: number } | null;
+  const limit = settings?.purchaseLimitPerAccount;
+  if (typeof limit !== 'number' || !Number.isInteger(limit) || limit <= 0) return;
+  const [purchased, reserved] = await Promise.all([
+    tx.ticket.count({ where: { eventId: event.id, purchaserId: userId, status: { in: ['valid', 'used', 'transferred'] } } }),
+    tx.smileTicketCheckout.aggregate({
+      where: { eventId: event.id, releasedAt: null, payment: { userId, status: 'pending' } },
+      _sum: { quantity: true },
+    }),
+  ]);
+  if (purchased + (reserved._sum.quantity ?? 0) + quantity > limit) {
+    throw Object.assign(new Error('Ticket limit reached for this event'), { statusCode: 409 });
+  }
 }
 
 // ─── Transfer ticket ──────────────────────────────────────────────────────────
@@ -316,12 +330,7 @@ export async function claimFreeTickets(claim: FreeTicketClaim) {
       throw Object.assign(new Error('This tier is outside its sale window'), { statusCode: 409 });
     }
 
-    const settings = event.settings as { purchaseLimitPerAccount?: number } | null;
-    const limit = settings?.purchaseLimitPerAccount;
-    if (typeof limit === 'number' && Number.isInteger(limit) && limit > 0) {
-      const purchased = await tx.ticket.count({ where: { eventId, purchaserId: userId, status: { in: ['valid', 'used', 'transferred'] } } });
-      if (purchased + quantity > limit) throw Object.assign(new Error('Ticket limit reached for this event'), { statusCode: 409 });
-    }
+    await enforceTicketAccountLimit(tx, event, userId, quantity);
 
     const issued = await issueTicketsInTransaction(tx, { eventId, ticketTierId, purchaserId: userId, quantity, purchasePrice: 0 }, tier.price);
     const tickets = issued.map(ticket => ticket.id);

@@ -92,6 +92,7 @@ enum OfferStatus {
 
 enum PaymentMethod {
   paynow_zw
+  smilepay_zw
   ton_crypto
   bank_transfer
   free
@@ -346,6 +347,7 @@ model Event {
   waitlist        WaitlistEntry[]
   savedBy         SavedEvent[]
   partyShares     PartyEventShare[]
+  smileTicketCheckouts SmileTicketCheckout[]
 
   giftCards GiftCard[]
 
@@ -376,6 +378,7 @@ model TicketTier {
 
   event   Event    @relation(fields: [eventId], references: [id], onDelete: Cascade)
   tickets Ticket[]
+  smileTicketCheckouts SmileTicketCheckout[]
 
   @@index([eventId])
   @@map("ticket_tiers")
@@ -506,6 +509,7 @@ model Payment {
   retailVoucher RetailVoucherEntitlement?
   retailFundingHold RetailFundingHold?
   giftCheckoutKey GiftCheckoutKey?
+  smileTicketCheckout SmileTicketCheckout?
   giftCard GiftCard?
 
   voucherRedemption VoucherRedemption?
@@ -1344,4 +1348,20 @@ model PartyEventShare {
   @@id([userId, eventId])
   @@index([eventId])
   @@map("party_event_shares")
+}
+
+model SmileTicketCheckout {
+  paymentId String @id
+  eventId String
+  ticketTierId String
+  quantity Int
+  redirectUrl String?
+  releasedAt DateTime?
+
+  payment Payment @relation(fields: [paymentId], references: [id], onDelete: Restrict)
+  event Event @relation(fields: [eventId], references: [id], onDelete: Restrict)
+  ticketTier TicketTier @relation(fields: [ticketTierId], references: [id], onDelete: Restrict)
+
+  @@index([eventId])
+  @@map("smile_ticket_checkouts")
 }

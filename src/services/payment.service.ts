@@ -205,7 +205,7 @@ export async function handlePaynowWebhook(body: Record<string, string>) {
   const paymentId = parts[parts.length - 1];
 
   const payment = await prisma.payment.findUnique({ where: { id: paymentId } });
-  if (!payment) return { received: true };
+  if (!payment || payment.paymentMethod !== 'paynow_zw') return { received: true };
 
   const isPaid = status?.toLowerCase() === 'paid' || status?.toLowerCase() === 'awaiting delivery';
 
