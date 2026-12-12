@@ -22,6 +22,8 @@ import offlineRoutes from './routes/vouch/offline';
 import developerRoutes from './routes/developer';
 import adminRoutes from './routes/admin';
 import accountRoutes from './routes/account';
+import giftRoutes from './routes/gifts';
+import merchantRoutes from './routes/merchants';
 import vouchWsRoutes from './routes/vouch/websocket';
 
 export async function buildApp() {
@@ -154,6 +156,8 @@ export async function buildApp() {
   await app.register(developerRoutes, { prefix: '/developer' });
   await app.register(adminRoutes, { prefix: '/admin' });
   await app.register(accountRoutes, { prefix: '/account' });
+  await app.register(giftRoutes, { prefix: '/gifts' });
+  await app.register(merchantRoutes, { prefix: '/merchants' });
   await app.register(vouchWsRoutes, { prefix: '/ws' });
 
   return app;

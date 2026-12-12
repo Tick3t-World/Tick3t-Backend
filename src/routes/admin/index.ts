@@ -1,7 +1,12 @@
+import {manageRetailFundingHold,listRetailFundingHolds} from '../../services/retail-funding-hold.service';
+import {listAdminRetailPayouts,reviewRetailPayout} from '../../services/merchant-retail-payout.service';
+import { getPlatformRetailReconciliation } from '../../services/merchant-settlement.service';
+import { configureMerchantFee } from '../../services/merchant-fee.service';
 import { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { authenticate } from '../../middleware/authenticate';
 import { requireRole } from '../../middleware/requireRole';
+import { listMerchantsForAdmin, changeMerchantStatus, listMerchantStatusHistory } from '../../services/merchant.service';
 import * as adminService from '../../services/admin.service';
 import * as payoutService from '../../services/payout.service';
 
@@ -9,6 +14,26 @@ export default async function adminRoutes(fastify: FastifyInstance) {
   fastify.addHook('preHandler', async (request, reply) => {
     await authenticate(request, reply);
     if (!reply.sent) await requireRole('admin')(request, reply);
+  });
+
+  fastify.get('/retail/payouts',async (request,reply)=>{reply.header('Cache-Control','private, no-store');return listAdminRetailPayouts(request.user!.sub,request.query);});
+  fastify.post('/retail/payouts/:id/review',{config:{rateLimit:{max:10,timeWindow:'1 minute'}}},async (request,reply)=>{reply.header('Cache-Control','private, no-store');return reviewRetailPayout(request.user!.sub,z.object({id:z.string().min(1).max(128)}).strict().parse(request.params).id,request.body);});
+  fastify.get('/retail/funding-holds',async (request,reply)=>{reply.header('Cache-Control','private, no-store');return listRetailFundingHolds(request.user!.sub,request.query);});
+  fastify.post('/retail/funding-holds/:id',{config:{rateLimit:{max:10,timeWindow:'1 minute'}}},async (request,reply)=>{reply.header('Cache-Control','private, no-store');return manageRetailFundingHold(request.user!.sub,z.object({id:z.string().min(1).max(128)}).strict().parse(request.params).id,request.body);});
+  fastify.get('/retail/reconciliation',async (request,reply)=>{reply.header('Cache-Control','private, no-store');return getPlatformRetailReconciliation(request.user!.sub);});
+  fastify.get('/merchants', async request => listMerchantsForAdmin(request.user!.sub, request.query));
+  fastify.get('/merchants/:id/history', async (request,reply) => {
+    reply.header('Cache-Control','private, no-store');
+    const {id}=z.object({id:z.string().min(1).max(128)}).strict().parse(request.params);
+    return { history: await listMerchantStatusHistory(request.user!.sub,id,request.query) };
+  });
+  fastify.patch('/merchants/:id/fee',async request=>{
+    const {id}=z.object({id:z.string().min(1).max(128)}).strict().parse(request.params);
+    return configureMerchantFee(request.user!.sub,id,request.body);
+  });
+  fastify.patch('/merchants/:id/status', async request => {
+    const {id}=z.object({id:z.string().min(1).max(128)}).strict().parse(request.params);
+    return changeMerchantStatus(request.user!.sub,id,request.body);
   });
 
   // GET /admin/stats

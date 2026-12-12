@@ -3,7 +3,7 @@ import prisma from '../lib/prisma';
 import { generateQrSecret, signQrPayload, generateQrDataUrl } from '../lib/qrcode';
 import { dispatchEmail, dispatchTonMint } from '../lib/queue';
 import { ticketPurchasedTemplate } from '../lib/email';
-import type { TicketCategory } from '@prisma/client';
+import type { TicketCategory, Prisma } from '@prisma/client';
 import { formatPurchasedTicket } from '../lib/formatters';
 
 // ─── Get user's ticket vault ──────────────────────────────────────────────────
@@ -124,41 +124,7 @@ export async function issueTickets(opts: {
 
   if (!tier) throw new Error('Ticket tier not found');
 
-  const tickets = await prisma.$transaction(async (tx) => {
-    // Atomically claim supply: only decrement if sufficient stock still exists.
-    // This prevents overselling when concurrent payments complete simultaneously.
-    const claimed = await tx.ticketTier.updateMany({
-      where: {
-        id: opts.ticketTierId,
-        remainingSupply: { gte: opts.quantity },
-      },
-      data: { remainingSupply: { decrement: opts.quantity } },
-    });
-
-    if (claimed.count === 0) {
-      throw Object.assign(new Error('Ticket supply exhausted — not enough remaining'), { statusCode: 409 });
-    }
-
-    // Create tickets
-    const created = [];
-    for (let i = 0; i < opts.quantity; i++) {
-      const qrCodeSecret = generateQrSecret(randomBytes(8).toString('hex'));
-      const ticket = await tx.ticket.create({
-        data: {
-          eventId: opts.eventId,
-          ticketTierId: opts.ticketTierId,
-          ownerId: opts.purchaserId,
-          purchaserId: opts.purchaserId,
-          category: 'concert',
-          qrCodeSecret,
-          purchasePrice: opts.purchasePrice,
-          originalPrice: tier.price,
-        },
-      });
-      created.push(ticket);
-    }
-    return created;
-  });
+  const tickets = await prisma.$transaction(tx => issueTicketsInTransaction(tx, opts, tier.price));
 
   // Get buyer info for email
   const buyer = await prisma.user.findUnique({
@@ -189,6 +155,49 @@ export async function issueTickets(opts: {
   }
 
   return tickets;
+}
+
+// Shared transactional primitive for future gift-funded checkout.
+// Caller owns payment validation and post-commit notifications.
+export async function issueTicketsInTransaction(tx: Prisma.TransactionClient, opts: {
+  eventId: string; ticketTierId: string; purchaserId: string; quantity: number; purchasePrice: number;
+}, originalPrice: Prisma.Decimal) {
+  if (!Number.isInteger(opts.quantity) || opts.quantity < 1 || opts.quantity > 10) throw new Error('Invalid ticket quantity');
+    // Atomically claim supply: only decrement if sufficient stock still exists.
+    // This prevents overselling when concurrent payments complete simultaneously.
+    const claimed = await tx.ticketTier.updateMany({
+      where: {
+        id: opts.ticketTierId,
+        eventId: opts.eventId,
+        remainingSupply: { gte: opts.quantity },
+      },
+      data: { remainingSupply: { decrement: opts.quantity } },
+    });
+
+    if (claimed.count === 0) {
+      throw Object.assign(new Error('Ticket supply exhausted — not enough remaining'), { statusCode: 409 });
+    }
+
+    // Create tickets
+    const created = [];
+    for (let i = 0; i < opts.quantity; i++) {
+      const qrCodeSecret = generateQrSecret(randomBytes(8).toString('hex'));
+      const ticket = await tx.ticket.create({
+        data: {
+          eventId: opts.eventId,
+          ticketTierId: opts.ticketTierId,
+          ownerId: opts.purchaserId,
+          purchaserId: opts.purchaserId,
+          category: 'concert',
+          qrCodeSecret,
+          purchasePrice: opts.purchasePrice,
+          originalPrice,
+        },
+      });
+      created.push(ticket);
+    }
+    return created;
+
 }
 
 // ─── Transfer ticket ──────────────────────────────────────────────────────────
