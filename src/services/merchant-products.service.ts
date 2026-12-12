@@ -2,7 +2,7 @@ import { z } from 'zod';
 import prisma from '../lib/prisma';
 const money=z.number().int().min(100).max(100000);
 const color=z.string().regex(/^#[0-9a-fA-F]{6}$/);
-const common={logoArtworkId:z.string().min(1).max(128).optional(),backgroundArtworkId:z.string().min(1).max(128).optional(),title:z.string().trim().min(2).max(100),description:z.string().trim().min(2).max(2000),terms:z.string().trim().min(10).max(4000),brandColor:color,accentColor:color};
+const common={category:z.enum(['events','dining','shopping','wellness','travel','other']).optional(),logoArtworkId:z.string().min(1).max(128).optional(),backgroundArtworkId:z.string().min(1).max(128).optional(),title:z.string().trim().min(2).max(100),description:z.string().trim().min(2).max(2000),terms:z.string().trim().min(10).max(4000),brandColor:color,accentColor:color};
 export const merchantProductInput=z.discriminatedUnion('kind',[
  z.object({...common,kind:z.literal('stored_value'),faceValueMinor:money,salePriceMinor:money}).strict(),
  z.object({...common,kind:z.literal('paid_voucher'),faceValueMinor:money.optional(),salePriceMinor:money}).strict(),
@@ -60,7 +60,7 @@ export async function duplicateMerchantProduct(userId:string,merchantId:string,p
   await owner(tx,userId,merchantId);
   const source=await tx.merchantGiftProduct.findFirst({where:{id:productId,merchantId}});
   if(!source)throw forbidden();
-  const {kind,title,description,terms,brandColor,accentColor,currency,faceValueMinor,salePriceMinor,logoArtworkId,backgroundArtworkId}=source;
-  return tx.merchantGiftProduct.create({data:{merchantId,kind,title:('Copy of '+title).slice(0,100),description,terms,brandColor,accentColor,currency,faceValueMinor,salePriceMinor,logoArtworkId,backgroundArtworkId,status:'draft'}});
+  const {kind,category,title,description,terms,brandColor,accentColor,currency,faceValueMinor,salePriceMinor,logoArtworkId,backgroundArtworkId}=source;
+  return tx.merchantGiftProduct.create({data:{merchantId,kind,category,title:('Copy of '+title).slice(0,100),description,terms,brandColor,accentColor,currency,faceValueMinor,salePriceMinor,logoArtworkId,backgroundArtworkId,status:'draft'}});
  },{isolationLevel:'Serializable'});
 }
