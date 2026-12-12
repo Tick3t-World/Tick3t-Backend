@@ -108,48 +108,54 @@ export async function createListing(userId: string, input: {
   description?: string;
   expiresAt?: string;
 }) {
-  const ticket = await prisma.ticket.findUnique({
-    where: { id: input.ticketId },
-    include: { event: true },
-  });
+  return prisma.$transaction(async tx => {
+    await tx.$queryRaw`SELECT id FROM tickets WHERE id = ${input.ticketId} FOR UPDATE`;
+    const ticket = await tx.ticket.findUnique({
+      where: { id: input.ticketId },
+      include: { event: true },
+    });
 
-  if (!ticket) throw Object.assign(new Error('Ticket not found'), { statusCode: 404 });
-  if (ticket.ownerId !== userId) throw Object.assign(new Error('Forbidden'), { statusCode: 403 });
-  if (ticket.status !== 'valid') throw Object.assign(new Error('Ticket is not valid'), { statusCode: 400 });
-  if (ticket.event.startsAt < new Date()) {
-    throw Object.assign(new Error('Cannot list tickets for past events'), { statusCode: 400 });
-  }
+    if (!ticket) throw Object.assign(new Error('Ticket not found'), { statusCode: 404 });
+    if (ticket.ownerId !== userId) throw Object.assign(new Error('Forbidden'), { statusCode: 403 });
+    if (ticket.status !== 'valid') throw Object.assign(new Error('Ticket is not valid'), { statusCode: 400 });
+    if (ticket.event.startsAt < new Date()) {
+      throw Object.assign(new Error('Cannot list tickets for past events'), { statusCode: 400 });
+    }
 
-  // Block relisting when a payment or accepted offer is in-flight.
-  // 'active' = already listed; 'reserved' = payment initiated or offer accepted.
-  const existing = await prisma.marketplaceListing.findUnique({ where: { ticketId: input.ticketId } });
-  if (existing?.status === 'active') {
-    throw Object.assign(new Error('Ticket is already listed'), { statusCode: 409 });
-  }
-  if (existing?.status === 'reserved') {
-    throw Object.assign(
-      new Error('Ticket listing is currently reserved for a pending payment — cannot relist'),
-      { statusCode: 409 }
-    );
-  }
+    // Block relisting when a payment or accepted offer is in-flight.
+    // 'active' = already listed; 'reserved' = payment initiated or offer accepted.
+    const existing = await tx.marketplaceListing.findUnique({ where: { ticketId: input.ticketId } });
+    if (existing?.status === 'active') {
+      throw Object.assign(new Error('Ticket is already listed'), { statusCode: 409 });
+    }
+    if (existing?.status === 'reserved') {
+      throw Object.assign(
+        new Error('Ticket listing is currently reserved for a pending payment — cannot relist'),
+        { statusCode: 409 }
+      );
+    }
 
-  // Only create or update if the existing listing is in a terminal state (sold/cancelled/expired)
-  return prisma.marketplaceListing.upsert({
-    where: { ticketId: input.ticketId },
-    create: {
-      ticketId: input.ticketId,
-      sellerId: userId,
-      askingPrice: input.askingPrice,
-      description: input.description,
-      expiresAt: input.expiresAt ? new Date(input.expiresAt) : null,
-      status: 'active',
-    },
-    update: {
-      askingPrice: input.askingPrice,
-      description: input.description,
-      status: 'active',
-      listedAt: new Date(),
-    },
+    // Only create or update if the existing listing is in a terminal state (sold/cancelled/expired)
+    return tx.marketplaceListing.upsert({
+      where: { ticketId: input.ticketId },
+      create: {
+        ticketId: input.ticketId,
+        sellerId: userId,
+        askingPrice: input.askingPrice,
+        description: input.description,
+        expiresAt: input.expiresAt ? new Date(input.expiresAt) : null,
+        status: 'active',
+      },
+      update: {
+        sellerId: userId,
+        askingPrice: input.askingPrice,
+        description: input.description ?? null,
+        expiresAt: input.expiresAt ? new Date(input.expiresAt) : null,
+        status: 'active',
+        soldAt: null,
+        listedAt: new Date(),
+      },
+    });
   });
 }
 
@@ -166,13 +172,24 @@ export async function cancelListing(listingId: string, userId: string) {
     );
   }
 
-  await prisma.$transaction([
-    prisma.marketplaceListing.update({ where: { id: listingId }, data: { status: 'cancelled' } }),
-    prisma.marketplaceOffer.updateMany({
+  await prisma.$transaction(async tx => {
+    const cancelled = await tx.marketplaceListing.updateMany({
+      where: { id: listingId, sellerId: userId, status: 'active' },
+      data: { status: 'cancelled' },
+    });
+    if (!cancelled.count) {
+      const current = await tx.marketplaceListing.findUnique({
+        where: { id: listingId },
+        select: { status: true },
+      });
+      if (current?.status === 'cancelled') return;
+      throw Object.assign(new Error('Listing is no longer active'), { statusCode: 409 });
+    }
+    await tx.marketplaceOffer.updateMany({
       where: { listingId, status: 'pending' },
       data: { status: 'rejected' },
-    }),
-  ]);
+    });
+  });
 }
 
 // ─── Initiate resale purchase (requires payment, not instant transfer) ────────
