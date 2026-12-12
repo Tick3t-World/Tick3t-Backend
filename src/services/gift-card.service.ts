@@ -39,6 +39,7 @@ export async function claimGiftCard(userId: string, code: string) {
 
 const giftMetadata = z.object({
   type: z.literal('gift_card'),
+  deliveryAt: z.string().datetime().optional(),
   recipientEmail: z.string().email().max(254),
   design: z.enum(['Signature', 'Celebrate', 'Night out']),
   message: z.string().max(240).optional(),
@@ -72,7 +73,7 @@ export async function issueVerifiedGift(paymentId: string) {
     const card = await tx.giftCard.create({ data: {
       paymentId, purchaserId: payment.userId, recipientEmail: meta.recipientEmail.trim().toLowerCase(),
       codeHash: createHash('sha256').update(code).digest('hex'), currency: payment.currency,
-      originalMinor: minor, balanceMinor: minor, scope: meta.scope, organizerId: meta.organizerId, eventId: meta.eventId, design: meta.design, message: meta.message,
+      originalMinor: minor, balanceMinor: minor, scope: meta.scope, organizerId: meta.organizerId, eventId: meta.eventId, design: meta.design, message: meta.message, deliveryAt: meta.deliveryAt ? new Date(meta.deliveryAt) : null,
       ...(meta.brandedProduct ? {brandedProductSnapshot:meta.brandedProduct} : {}),
       ...(meta.scope === 'multi_store' ? {merchantRestrictions:{create:merchantIds.map(merchantId=>({merchantId}))}} : {}),
       entries: { create: { operationKey: 'issue:' + paymentId, deltaMinor: minor, kind: 'issue' } },
