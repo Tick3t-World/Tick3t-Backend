@@ -525,6 +525,7 @@ model Payout {
 // ─── Vouch ───────────────────────────────────────────────────────────────────
 
 model EventStaff {
+  offlineDevices OfflineDevice[]
   id            String      @id @default(cuid())
   eventId       String
   userId        String
@@ -1180,4 +1181,81 @@ model MerchantRetailPayoutDestination {
  updatedAt DateTime @updatedAt
  merchant Merchant @relation(fields:[merchantId], references:[id], onDelete:Restrict)
  @@map("merchant_retail_payout_destinations")
+}
+
+model OfflineDevice {
+  id String @id @default(cuid())
+  staffId String
+  publicKeyPem String
+  keyFingerprint String
+  createdAt DateTime @default(now())
+  revokedAt DateTime?
+  staff EventStaff @relation(fields: [staffId], references: [id], onDelete: Restrict)
+  challenges OfflineDeviceChallenge[]
+  manifests OfflineManifestAudit[]
+  @@unique([staffId, keyFingerprint])
+  @@map("offline_devices")
+}
+
+model OfflineDeviceChallenge {
+  id String @id @default(cuid())
+  deviceId String
+  nonce String @unique
+  expiresAt DateTime
+  consumedAt DateTime?
+  device OfflineDevice @relation(fields: [deviceId], references: [id], onDelete: Restrict)
+  @@index([deviceId, expiresAt])
+  @@map("offline_device_challenges")
+}
+
+model OfflineManifestAudit {
+  id String @id
+  deviceId String
+  keyId String
+  envelopeHash String
+  credentialCount Int
+  issuedAt DateTime
+  expiresAt DateTime
+  device OfflineDevice @relation(fields: [deviceId], references: [id], onDelete: Restrict)
+  scans OfflineScanReceipt[]
+  credentials OfflineManifestCredential[]
+  @@index([deviceId, expiresAt])
+  @@map("offline_manifest_audits")
+}
+
+model OfflineScanReceipt {
+  id String @id @default(cuid())
+  manifestId String
+  clientScanId String
+  credentialHash String
+  capturedAt DateTime
+  receivedAt DateTime @default(now())
+  outcome String
+  reason String?
+  ticketId String?
+  manifest OfflineManifestAudit @relation(fields: [manifestId], references: [id], onDelete: Restrict)
+  review OfflineConflictReview?
+  @@unique([manifestId, clientScanId])
+  @@index([ticketId])
+  @@map("offline_scan_receipts")
+}
+
+model OfflineConflictReview {
+  id String @id @default(cuid())
+  receiptId String @unique
+  reviewerId String
+  decision String
+  notes String
+  createdAt DateTime @default(now())
+  receipt OfflineScanReceipt @relation(fields: [receiptId], references: [id], onDelete: Restrict)
+  @@map("offline_conflict_reviews")
+}
+
+model OfflineManifestCredential {
+  manifestId String
+  credentialHash String
+  ticketId String
+  manifest OfflineManifestAudit @relation(fields: [manifestId], references: [id], onDelete: Restrict)
+  @@id([manifestId, credentialHash])
+  @@map("offline_manifest_credentials")
 }
