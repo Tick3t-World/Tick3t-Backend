@@ -21,7 +21,7 @@ export async function getUserVault(userId: string, filters: {
   const where: any = {
     ownerId: userId,
     ...(category && { category: category as TicketCategory }),
-    ...(status && { status }),
+    status: status || { not: 'transferred' },
     ...(search && {
       event: { title: { contains: search, mode: 'insensitive' } },
     }),
@@ -203,27 +203,27 @@ export async function issueTicketsInTransaction(tx: Prisma.TransactionClient, op
 // ─── Transfer ticket ──────────────────────────────────────────────────────────
 
 export async function transferTicket(ticketId: string, fromUserId: string, toEmail: string) {
-  const ticket = await prisma.ticket.findUnique({ where: { id: ticketId } });
-  if (!ticket) throw Object.assign(new Error('Ticket not found'), { statusCode: 404 });
-  if (ticket.ownerId !== fromUserId) throw Object.assign(new Error('Forbidden'), { statusCode: 403 });
-  if (ticket.status !== 'valid') throw Object.assign(new Error('Ticket cannot be transferred'), { statusCode: 400 });
+  await prisma.$transaction(async tx => {
+    // Serialize changes to the same admission credential with marketplace listing.
+    await tx.$queryRaw`SELECT id FROM tickets WHERE id = ${ticketId} FOR UPDATE`;
+    const ticket = await tx.ticket.findUnique({ where: { id: ticketId }, include: { listing: true } });
+    if (!ticket) throw Object.assign(new Error('Ticket not found'), { statusCode: 404 });
+    if (ticket.ownerId !== fromUserId) throw Object.assign(new Error('Forbidden'), { statusCode: 403 });
+    if (ticket.status !== 'valid') throw Object.assign(new Error('Ticket cannot be transferred'), { statusCode: 400 });
+    if (ticket.tonNftAddress) {
+      throw Object.assign(new Error('This ticket requires an on-chain transfer'), { statusCode: 409 });
+    }
 
-  // Cannot transfer if listed or reserved on marketplace (payment may be in-flight)
-  const listing = await prisma.marketplaceListing.findUnique({ where: { ticketId } });
-  if (listing && (listing.status === 'active' || listing.status === 'reserved')) {
-    const msg = listing.status === 'reserved'
-      ? 'Ticket has a pending payment in progress — cannot transfer'
-      : 'Cancel your marketplace listing before transferring';
-    throw Object.assign(new Error(msg), { statusCode: 400 });
-  }
+    if (ticket.listing?.status === 'reserved' || ticket.listing?.status === 'active') {
+      throw Object.assign(new Error('Cancel your marketplace listing before transferring'), { statusCode: 409 });
+    }
 
-  const recipient = await prisma.user.findUnique({ where: { email: toEmail } });
-  if (!recipient) throw Object.assign(new Error('Recipient not found on Tick3t'), { statusCode: 404 });
-  if (recipient.id === fromUserId) throw Object.assign(new Error('Cannot transfer to yourself'), { statusCode: 400 });
+    const recipient = await tx.user.findUnique({ where: { email: toEmail } });
+    if (!recipient) throw Object.assign(new Error('Recipient not found on Tick3t'), { statusCode: 404 });
+    if (recipient.id === fromUserId) throw Object.assign(new Error('Cannot transfer to yourself'), { statusCode: 400 });
 
-  await prisma.$transaction([
-    prisma.ticket.update({ where: { id: ticketId }, data: { ownerId: recipient.id, status: 'transferred' } }),
-    prisma.ticket.create({
+    await tx.ticket.update({ where: { id: ticketId }, data: { status: 'transferred' } });
+    await tx.ticket.create({
       data: {
         eventId: ticket.eventId,
         ticketTierId: ticket.ticketTierId,
@@ -233,10 +233,11 @@ export async function transferTicket(ticketId: string, fromUserId: string, toEma
         qrCodeSecret: generateQrSecret(randomBytes(8).toString('hex')),
         purchasePrice: ticket.purchasePrice,
         originalPrice: ticket.originalPrice,
-        tonNftAddress: ticket.tonNftAddress,
+        seatInfo: ticket.seatInfo,
+        ...(ticket.metadataJson !== null && { metadataJson: ticket.metadataJson }),
       },
-    }),
-    prisma.ticketTransfer.create({
+    });
+    await tx.ticketTransfer.create({
       data: {
         ticketId,
         fromUserId,
@@ -245,8 +246,8 @@ export async function transferTicket(ticketId: string, fromUserId: string, toEma
         status: 'completed',
         completedAt: new Date(),
       },
-    }),
-  ]);
+    });
+  });
 
   return { message: `Ticket transferred to ${toEmail}` };
 }

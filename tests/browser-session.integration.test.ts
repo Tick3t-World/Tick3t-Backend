@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { buildApp } from '../src/app';
 import { config } from '../src/config';
 import prisma from '../src/lib/prisma';
+import { createOtc } from '../src/lib/onetimecode';
 
 test('browser session rotates cookies, rejects foreign origins and revokes on logout', async () => {
   const app = await buildApp();
@@ -39,5 +40,27 @@ test('browser session rotates cookies, rejects foreign origins and revokes on lo
     await app.close();
     await prisma.user.deleteMany({where:{email}});
     await prisma.$disconnect();
+  }
+});
+
+test('web OAuth exchange checks origin, sets a browser session and consumes the code once', async () => {
+  const app = await buildApp();
+  const code = createOtc('test-access', 'test-refresh');
+  const exchange = (origin: string) => app.inject({
+    method: 'POST',
+    url: '/auth/web/exchange',
+    headers: { origin },
+    payload: { code },
+  });
+  try {
+    assert.equal((await exchange('https://foreign.example')).statusCode, 403);
+    const exchanged = await exchange(config.frontendUrl);
+    assert.equal(exchanged.statusCode, 200, exchanged.body);
+    assert.deepEqual(exchanged.json(), { accessToken: 'test-access' });
+    assert.match(String(exchanged.headers['set-cookie']), /HttpOnly/);
+    assert.equal(exchanged.headers['cache-control'], 'no-store');
+    assert.equal((await exchange(config.frontendUrl)).statusCode, 400);
+  } finally {
+    await app.close();
   }
 });
