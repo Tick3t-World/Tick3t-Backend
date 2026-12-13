@@ -9,7 +9,7 @@ Updated 13 December 2026. The code is in three draft PRs. Production cutover and
 | Repository | Review | Checkpoint |
 | --- | --- | --- |
 | Tick3t-Backend | [#9](https://github.com/Tick3t-World/Tick3t-Backend/pull/9) | TON changes are in [ce750da](https://github.com/Tick3t-World/Tick3t-Backend/commit/ce750da3558733e4eafc81173e39fd73917ebb44). The wallet and organiser code landed in [407fd89](https://github.com/Tick3t-World/Tick3t-Backend/commit/407fd89fc78f126184d86bd22fdaad04c653aa3e). |
-| tick3t-website | [#11](https://github.com/Tick3t-World/tick3t-website/pull/11) | [bcc5ed9](https://github.com/Tick3t-World/tick3t-website/commit/bcc5ed937a63044c64bd5f16a001d7ce58cffc9a) |
+| tick3t-website | [#11](https://github.com/Tick3t-World/tick3t-website/pull/11) | [f444faf](https://github.com/Tick3t-World/tick3t-website/commit/f444faf33951f03ecbcf10212de332811d38d86c) |
 | Tick3t-App | [#5](https://github.com/Tick3t-World/Tick3t-App/pull/5) | [74ae5b4](https://github.com/Tick3t-World/Tick3t-App/commit/74ae5b401d73df2b54357ffdd7135f94e6d5eb94) |
 
 All three use `codex/central-backend-cutover` based on `codex/integration-readiness`. Check the base PRs and intervening changes before merging. Fetch current GitHub heads even if local clones exist. Compare Git trees if commit metadata differs. Preserve concurrent work and push fast-forward updates only. The user authorised continuing review work. No production deployment, real payments or transfers were performed in this checkpoint.
@@ -38,7 +38,7 @@ All three use `codex/central-backend-cutover` based on `codex/integration-readin
 - POST /events/publish stores one 1120 × 480 static PNG and the editor settings per designed event inside the publication transaction. GET /organizers/me/events/:id/ticket-design restricts settings to the publishing account. GET /events/:id/ticket-artwork.png returns only the public artwork of published events. Never embed buyer data or credentials in it.
 - The web review screen captures the template and layers without the editor grid. The web and mobile Vault show artwork independently of live admission codes. Earlier events remain usable without art. Animations are static on issued tickets. Changes to dates or venues after publication do not regenerate the image. Check the event update flow before release.
 - Local Chromium rendered 17 templates and four custom layouts with a text layer. All 21 outputs passed backend PNG validation and filled the canvas. Integration coverage includes malformed image rejection with draft retention, owner access, buyer Vault, independent QR authorization and organiser attribution. Test live hosted backgrounds and real devices separately.
-- Mobile Vault reads earned, pending and available amounts from GET /account/balance. Pending includes USD payouts in pending or processing status. Completed payouts remain reserved but do not count toward pending. Failed reads allow retry. POST /account/payouts submits a request only. No money was moved.
+- Web and mobile Vault read earned, pending and available amounts from GET /account/balance. Pending includes USD payouts in pending or processing status. Completed payouts remain reserved but do not count toward pending. Failed reads allow retry. The web Vault disables payout submission while a request is in progress. The account endpoint rejects fractional cents and requires bank details for bank transfers. POST /account/payouts submits a request only. No money was moved.
 
 ## Next work in order
 

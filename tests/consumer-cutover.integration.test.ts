@@ -235,6 +235,13 @@ test('personal pending payouts exclude settled, failed, foreign currency and oth
   const app = await buildApp();
   const headers = { authorization: 'Bearer ' + signAccessToken({ sub: user.id, email: user.email, role: 'user' }) };
   try {
+    for (const payload of [{ amount: 0.001, notes: 'Bank details' }, { amount: 1, notes: '   ' }]) {
+      const rejected = await app.inject({
+        method: 'POST', url: '/account/payouts', headers, payload: { ...payload, method: 'bank_transfer' },
+      });
+      assert.equal(rejected.statusCode, 400);
+      assert.match(rejected.body, /notes|amount|details|multiple|validation/i);
+    }
     const base = { recipientId: user.id, recipientType: 'seller', method: 'bank_transfer' } as const;
     await prisma.payout.createMany({ data: [
       { ...base, status: 'pending', amount: 1.10 },
