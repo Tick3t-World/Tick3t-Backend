@@ -11,6 +11,25 @@
 import prisma from '../lib/prisma';
 import { prepareTonPayout, broadcastTonPayout } from '../lib/ton';
 
+function configuredTonRate() {
+  const rate = process.env.TON_PER_USD?.trim();
+  if (!rate || !/^\d{1,10}(?:\.\d{1,9})?$/.test(rate) || !/[1-9]/.test(rate)) {
+    throw Object.assign(new Error('TON payouts are currently unavailable'), { statusCode: 503 });
+  }
+  const [whole, fraction = ''] = rate.split('.');
+  return BigInt(whole + fraction.padEnd(9, '0'));
+}
+
+export function payoutNanotons(currency: string, amount: string) {
+  if (currency !== 'USD' || !/^\d+\.\d{2}$/.test(amount)) {
+    throw Object.assign(new Error('Invalid USD payout'), { statusCode: 400 });
+  }
+  const cents = BigInt(amount.replace('.', ''));
+  const value = (cents * configuredTonRate() + 50n) / 100n;
+  if (value <= 0n) throw Object.assign(new Error('Payout too small'), { statusCode: 400 });
+  return value;
+}
+
 const PLATFORM_FEE_RATE = 0.05; // 5%
 
 // ─── Fee calculation helpers (exported for use in payment/marketplace services) ──
@@ -90,6 +109,7 @@ export async function requestPayout(userId: string, input: {
   const recipientType = organizerProfile ? 'organizer' : 'seller';
 
   if (input.method === 'ton_wallet') {
+    configuredTonRate();
     const walletAddress = profile?.tonWalletAddress ?? (organizerProfile as any)?.tonWalletAddress;
     if (!walletAddress) {
       throw Object.assign(
@@ -184,16 +204,7 @@ export async function processPayout(payoutId: string, input: {
       throw Object.assign(new Error('Recipient has no TON wallet address'), { statusCode: 400 });
     }
 
-    // Convert USD → nanotons (placeholder rate; Task #6 adds a live oracle)
-    const TON_PER_USD = parseFloat(process.env.TON_PER_USD ?? '5');
-    const nanotons = BigInt(Math.round(Number(payout.amount) * TON_PER_USD * 1e9));
-
-    // Phase 1 — Build transfer cell and derive txHash WITHOUT broadcasting
-    const { txHash, _cell, _wallet } = await prepareTonPayout({
-      toAddress: walletAddress,
-      nanotons,
-      memo: `Tick3t payout #${payoutId.slice(-8)}`,
-    });
+    const nanotons = payoutNanotons(payout.currency, payout.amount.toFixed(2));
 
     // Phase 2 — Acquire an exclusive advisory lock on the minter wallet.
     // All approve_ton calls share a single advisory lock key so that seqno

@@ -282,13 +282,13 @@ export async function getTicketNftMetadata(ticketId: string) {
   return {
     name: `${ticket.event.title} — ${ticket.ticketTier.name}`,
     description: ticket.event.description ?? `Ticket for ${ticket.event.title}`,
-    image: ticket.event.coverImageUrl ?? 'https://tick3t.co/placeholder-ticket.png',
+    ...(ticket.event.coverImageUrl && { image: ticket.event.coverImageUrl }),
     attributes: [
       { trait_type: 'Event', value: ticket.event.title },
       { trait_type: 'Tier', value: ticket.ticketTier.name },
       { trait_type: 'Date', value: ticket.event.startsAt.toISOString() },
-      { trait_type: 'Venue', value: ticket.event.venueName ?? 'TBD' },
-      { trait_type: 'Seat', value: ticket.seatInfo ?? 'General Admission' },
+      ...(ticket.event.venueName ? [{ trait_type: 'Venue', value: ticket.event.venueName }] : []),
+      ...(ticket.seatInfo ? [{ trait_type: 'Seat', value: ticket.seatInfo }] : []),
     ],
   };
 }

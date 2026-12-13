@@ -77,6 +77,10 @@ test('central event publishing, preferences, waitlist and free checkout share pe
     assert.equal((await claim(freeTier.id, randomUUID())).statusCode, 409);
     assert.equal((await claim(paidTier.id, randomUUID())).statusCode, 409);
     const [ticketId] = claims[0].json().tickets;
+    const metadata = await app.inject({ url: `/ton/metadata/${ticketId}` });
+    assert.equal(metadata.statusCode, 200, metadata.body);
+    assert.equal('image' in metadata.json(), false);
+    assert.deepEqual(metadata.json().attributes.map((attr: { trait_type: string }) => attr.trait_type), ['Event', 'Tier', 'Date']);
     const qr = await app.inject({ url: `/tickets/${ticketId}/qr`, headers: attendeeHeaders });
     assert.equal(qr.statusCode, 200, qr.body);
     assert.match(qr.json().dataUrl, /^data:image\/png;base64,/);
