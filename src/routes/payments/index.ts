@@ -2,21 +2,15 @@ import { coveredCheckoutKey, partialTicketAdjustments } from '../../services/gif
 import { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { authenticate } from '../../middleware/authenticate';
-import { getSmilePaySandbox, isSmilePayReference } from '../../lib/smilepay';
-import { config } from '../../config';
-import { beginSmileTicketCheckout, getPendingSmileTicketCheckout, getSmileTicketCheckoutAttempt, refreshSmileTicketCheckout, smileSandboxReturnUrls } from '../../services/smile-ticket-checkout.service';
+import { isSmilePayReference } from '../../lib/smilepay';
+import { checkoutConfig } from '../../services/ticket-options';
+import { beginSmileTicketCheckout, getPendingSmileTicketCheckout, getSmileTicketCheckoutAttempt, refreshSmileTicketCheckout } from '../../services/smile-ticket-checkout.service';
 import { beginSmileResaleCheckout, listSmileResaleCheckouts, refreshSmileResaleCheckout, respondToSmileResaleOffer } from '../../services/smile-resale-checkout.service';
 import { refreshSmileGiftCheckout } from '../../services/smile-gift-checkout.service';
 import * as paymentService from '../../services/payment.service';
 
 export default async function paymentRoutes(fastify: FastifyInstance) {
   const idSchema = z.string().min(1).max(128);
-  const checkoutConfig = () => {
-    const gateway = getSmilePaySandbox();
-    const urls = smileSandboxReturnUrls(config.frontendUrl, config.apiBaseUrl);
-    return gateway && urls ? { gateway, urls } : null;
-  };
-
   fastify.get('/ticket-options', async (_request, reply) => {
     reply.header('Cache-Control', 'no-store');
     return { currencies: ['USD'], free: true, hosted: checkoutConfig() ? 'smilepay_sandbox' : null };

@@ -1,3 +1,4 @@
+import { assertTicketOptions } from '../../services/ticket-options';
 import prisma from '../../lib/prisma';
 import { ticketDesignSchema } from '../../lib/ticket-artwork';
 import { onSale } from '../../lib/sale-window';
@@ -30,8 +31,8 @@ const tierSchema = z.object({
   name: z.string().min(1).max(100),
   description: z.string().max(500).optional(),
   tierType: z.enum(['general','vip','early_bird','group','student']).optional(),
-  price: z.number().nonnegative(),
-  currency: z.string().regex(/^[A-Z]{3}$/).default('USD'),
+  price: z.number().nonnegative().max(99999999.99).multipleOf(0.01),
+  currency: z.literal('USD').default('USD'),
   totalSupply: z.number().int().positive(),
   perks: z.array(z.unknown()).optional(),
   saleStartsAt: z.string().datetime().optional(),
@@ -95,10 +96,7 @@ export default async function eventRoutes(fastify: FastifyInstance) {
   });
 
   fastify.post('/publish', { bodyLimit: 3 * 1024 * 1024, preHandler: [authenticate, requireRole('organizer', 'admin')] }, async (request, reply) => {
-    const input = createEventSchema.extend({ ticketDesign: ticketDesignSchema.optional(), tiers: z.array(tierSchema.extend({
-      currency: z.literal('USD').default('USD'),
-      price: z.number().nonnegative().max(99999999.99).multipleOf(0.01),
-    })).min(1).max(50) }).parse(request.body);
+    const input = createEventSchema.extend({ ticketDesign: ticketDesignSchema.optional(), tiers: z.array(tierSchema).min(1).max(50) }).parse(request.body);
     const event = await eventService.createPublishedEvent(request.user!.sub, input);
     return reply.status(201).send(event);
   });
@@ -186,6 +184,12 @@ export default async function eventRoutes(fastify: FastifyInstance) {
       await tx.$queryRaw`SELECT id FROM ticket_tiers WHERE id = ${tierId} FOR UPDATE`;
       const tier = await tx.ticketTier.findFirst({ where: { id: tierId, eventId: id } });
       if (!tier) throw Object.assign(new Error('Tier not found for this event'), { statusCode: 404 });
+      if (input.price !== undefined || input.currency !== undefined) {
+        const event = await tx.event.findUniqueOrThrow({ where: { id }, select: { status: true } });
+        if (event.status === 'published') {
+          assertTicketOptions([{ price: input.price ?? tier.price, currency: input.currency ?? tier.currency }]);
+        }
+      }
       const { totalSupply, perks, ...updates } = input;
       const remainingSupply = totalSupply === undefined ? undefined : totalSupply - (tier.totalSupply - tier.remainingSupply);
       if (remainingSupply !== undefined && remainingSupply < 0) {
@@ -206,12 +210,21 @@ export default async function eventRoutes(fastify: FastifyInstance) {
     const { id, tierId } = request.params as { id: string; tierId: string };
     await assertEventOwner(id, request.user!.sub, request.user!.role);
     const prisma = (await import('../../lib/prisma')).default;
-    // Verify tier belongs to this event and has no sold tickets
-    const tier = await prisma.ticketTier.findFirst({ where: { id: tierId, eventId: id } });
-    if (!tier) throw Object.assign(new Error('Tier not found for this event'), { statusCode: 404 });
-    const soldCount = Number(tier.totalSupply) - Number(tier.remainingSupply);
-    if (soldCount > 0) throw Object.assign(new Error('Cannot delete a tier that has sold tickets'), { statusCode: 400 });
-    await prisma.ticketTier.delete({ where: { id: tierId } });
+    await prisma.$transaction(async tx => {
+      await tx.$queryRaw`SELECT id FROM events WHERE id = ${id} FOR UPDATE`;
+      await tx.$queryRaw`SELECT id FROM ticket_tiers WHERE id = ${tierId} FOR UPDATE`;
+      const tier = await tx.ticketTier.findFirst({
+        where: { id: tierId, eventId: id }, include: { event: { select: { status: true } } },
+      });
+      if (!tier) throw Object.assign(new Error('Tier not found for this event'), { statusCode: 404 });
+      if (tier.totalSupply > tier.remainingSupply) {
+        throw Object.assign(new Error('Cannot delete a tier with issued or reserved tickets'), { statusCode: 400 });
+      }
+      if (tier.event.status === 'published' && await tx.ticketTier.count({ where: { eventId: id } }) <= 1) {
+        throw Object.assign(new Error('Keep at least one tier on a published event'), { statusCode: 409 });
+      }
+      await tx.ticketTier.delete({ where: { id: tierId } });
+    });
     return reply.status(204).send();
   });
 

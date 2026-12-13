@@ -1,3 +1,4 @@
+import { assertTicketOptions } from './ticket-options';
 import { cooldownHours } from '../lib/transfer-window';
 import { customAlphabet } from 'nanoid';
 import prisma from '../lib/prisma';
@@ -108,7 +109,7 @@ export async function getEvent(id: string, userId?: string) {
   const resale = await prisma.marketplaceListing.aggregate({
     where: {
       status: 'active',
-      ticket: { eventId: id, status: 'valid' },
+      ticket: { eventId: id, status: 'valid', event: { status: 'published', startsAt: { gt: new Date() } } },
       OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }],
     },
     _count: true,
@@ -178,6 +179,7 @@ export async function createPublishedEvent(organizerId: string, input: Parameter
   if (input.tiers.reduce((sum, tier) => sum + tier.totalSupply, 0) !== input.totalCapacity) {
     throw Object.assign(new Error('Ticket tier quantities must match the event capacity'), { statusCode: 400 });
   }
+  assertTicketOptions(input.tiers);
   return prisma.$transaction(async tx => {
     const event = await tx.event.create({
       data: {
@@ -250,17 +252,24 @@ export async function updateEvent(eventId: string, organizerId: string, input: P
 // ─── Publish / Cancel event ───────────────────────────────────────────────────
 
 export async function publishEvent(eventId: string, organizerId: string) {
-  const event = await prisma.event.findUnique({
-    where: { id: eventId },
-    include: { ticketTiers: true },
-  });
-  if (!event) throw Object.assign(new Error('Event not found'), { statusCode: 404 });
-  if (event.organizerId !== organizerId) throw Object.assign(new Error('Forbidden'), { statusCode: 403 });
-  if (!event.ticketTiers.length) {
-    throw Object.assign(new Error('Add at least one ticket tier before publishing'), { statusCode: 400 });
-  }
+  return prisma.$transaction(async tx => {
+    await tx.$queryRaw`SELECT id FROM events WHERE id = ${eventId} FOR UPDATE`;
+    const event = await tx.event.findUnique({
+      where: { id: eventId },
+      include: { ticketTiers: true },
+    });
+    if (!event) throw Object.assign(new Error('Event not found'), { statusCode: 404 });
+    if (event.organizerId !== organizerId) throw Object.assign(new Error('Forbidden'), { statusCode: 403 });
+    if (!event.ticketTiers.length) {
+      throw Object.assign(new Error('Add at least one ticket tier before publishing'), { statusCode: 400 });
+    }
 
-  return prisma.event.update({ where: { id: eventId }, data: { status: 'published' } });
+    if (event.status === 'cancelled' || event.startsAt <= new Date()) {
+      throw Object.assign(new Error('Cannot publish a cancelled or past event'), { statusCode: 409 });
+    }
+    assertTicketOptions(event.ticketTiers);
+    return tx.event.update({ where: { id: eventId }, data: { status: 'published' } });
+  });
 }
 
 export async function cancelEvent(eventId: string, organizerId: string, isAdmin = false) {
@@ -296,24 +305,28 @@ export async function createTicketTier(eventId: string, organizerId: string, inp
   saleStartsAt?: string;
   saleEndsAt?: string;
 }) {
-  const event = await prisma.event.findUnique({ where: { id: eventId } });
-  if (!event) throw Object.assign(new Error('Event not found'), { statusCode: 404 });
-  if (event.organizerId !== organizerId) throw Object.assign(new Error('Forbidden'), { statusCode: 403 });
+  return prisma.$transaction(async tx => {
+    await tx.$queryRaw`SELECT id FROM events WHERE id = ${eventId} FOR UPDATE`;
+    const event = await tx.event.findUnique({ where: { id: eventId } });
+    if (!event) throw Object.assign(new Error('Event not found'), { statusCode: 404 });
+    if (event.organizerId !== organizerId) throw Object.assign(new Error('Forbidden'), { statusCode: 403 });
 
-  return prisma.ticketTier.create({
-    data: {
-      eventId,
-      name: input.name,
-      description: input.description,
-      tierType: (input.tierType as TicketTierType) ?? 'general',
-      price: input.price,
-      currency: input.currency ?? 'USD',
-      totalSupply: input.totalSupply,
-      remainingSupply: input.totalSupply,
-      perksJson: (input.perks ?? []) as any,
-      saleStartsAt: input.saleStartsAt ? new Date(input.saleStartsAt) : null,
-      saleEndsAt: input.saleEndsAt ? new Date(input.saleEndsAt) : null,
-    },
+    if (event.status === 'published') assertTicketOptions([input]);
+    return tx.ticketTier.create({
+      data: {
+        eventId,
+        name: input.name,
+        description: input.description,
+        tierType: (input.tierType as TicketTierType) ?? 'general',
+        price: input.price,
+        currency: input.currency ?? 'USD',
+        totalSupply: input.totalSupply,
+        remainingSupply: input.totalSupply,
+        perksJson: (input.perks ?? []) as any,
+        saleStartsAt: input.saleStartsAt ? new Date(input.saleStartsAt) : null,
+        saleEndsAt: input.saleEndsAt ? new Date(input.saleEndsAt) : null,
+      },
+    });
   });
 }
 

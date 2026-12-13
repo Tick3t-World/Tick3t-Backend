@@ -1,3 +1,4 @@
+import { config } from '../src/config';
 import { crc32, deflateSync } from 'node:zlib';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
@@ -6,7 +7,22 @@ import { buildApp } from '../src/app';
 import prisma from '../src/lib/prisma';
 import { signAccessToken } from '../src/services/auth.service';
 
-test('central event publishing, preferences, waitlist and free checkout share persisted state', async () => {
+function sandboxOptions(t: import('node:test').TestContext, enabled: boolean) {
+  const previous = { frontendUrl: config.frontendUrl, apiBaseUrl: config.apiBaseUrl };
+  const values = {
+    SMILEPAY_SANDBOX_ENABLED: String(enabled), SMILEPAY_API_KEY: 'test-only', SMILEPAY_API_SECRET: 'test-only',
+  };
+  for (const [key, value] of Object.entries(values)) {
+    const old = process.env[key];
+    t.after(() => { if (old === undefined) delete process.env[key]; else process.env[key] = old; });
+    process.env[key] = value;
+  }
+  t.after(() => { Object.assign(config, previous); });
+  Object.assign(config, { frontendUrl: 'https://web.example.test', apiBaseUrl: 'https://api.example.test' });
+}
+
+test('central event publishing, preferences, waitlist and free checkout share persisted state', async t => {
+  sandboxOptions(t, true);
   const suffix = randomUUID();
   const [organizer, attendee] = await Promise.all([
     prisma.user.create({ data: { email: `organizer-${suffix}@example.test`, organizerProfile: { create: { businessName: 'Test venue' } } } }),
@@ -187,7 +203,8 @@ test('organizer interest is private, reversible and independent of the applicati
   }
 });
 
-test('publishing validates tier pricing and expires early inventory consistently across reads and claims', async () => {
+test('publishing validates tier pricing and expires early inventory consistently across reads and claims', async t => {
+  sandboxOptions(t, true);
   const app = await buildApp();
   const suffix = randomUUID();
   const owner = await prisma.user.create({ data: { email: suffix + '@example.test', organizerProfile: { create: {} } } });
@@ -258,6 +275,47 @@ test('personal pending payouts exclude settled, failed, foreign currency and oth
     const ids = users.map(u => u.id);
     await prisma.payout.deleteMany({ where: { recipientId: { in: ids } } });
     await prisma.user.deleteMany({ where: { id: { in: ids } } });
+    await app.close();
+  }
+});
+
+test('unavailable checkout blocks paid publication and live tier changes but allows drafts and free tickets', async t => {
+  sandboxOptions(t, false);
+  const app = await buildApp();
+  const owner = await prisma.user.create({ data: { email: randomUUID() + '@example.test', organizerProfile: { create: {} } } });
+  const headers = { authorization: 'Bearer ' + signAccessToken({ sub: owner.id, email: owner.email, role: 'organizer' }) };
+  const event = { title: 'Draft pricing', startsAt: new Date(Date.now() + 3600000).toISOString(), totalCapacity: 1 };
+  const tier = { name: 'General', price: 10, totalSupply: 1 };
+  try {
+    const options = await app.inject({ url: '/payments/ticket-options' });
+    assert.equal(options.json().hosted, null);
+    const publish = (price: number) => app.inject({ method: 'POST', url: '/events/publish', headers,
+      payload: { ...event, tiers: [{ ...tier, price }] } });
+    assert.equal((await publish(10)).statusCode, 409);
+    assert.equal(await prisma.event.count({ where: { organizerId: owner.id } }), 0);
+    assert.equal((await publish(0)).statusCode, 201);
+    const draft = await app.inject({ method: 'POST', url: '/events', headers, payload: event });
+    assert.equal(draft.statusCode, 201, draft.body);
+    const base = '/events/' + draft.json().id;
+    const add = () => app.inject({ method: 'POST', url: base + '/tiers', headers, payload: tier });
+    const created = await add();
+    assert.equal(created.statusCode, 201, created.body);
+    const update = (price: number) => app.inject({ method: 'PUT', url: base + '/tiers/' + created.json().id,
+      headers, payload: { price } });
+    const release = () => app.inject({ method: 'POST', url: base + '/publish', headers });
+    assert.equal((await release()).statusCode, 409);
+    assert.equal((await update(0)).statusCode, 200);
+    assert.equal((await release()).statusCode, 200);
+    assert.equal((await update(10)).statusCode, 409);
+    assert.equal((await update(0.001)).statusCode, 400);
+    assert.equal((await add()).statusCode, 409);
+    const remove = await app.inject({ method: 'DELETE', url: base + '/tiers/' + created.json().id, headers });
+    assert.equal(remove.statusCode, 409);
+    const tiers = await prisma.ticketTier.findMany({ where: { eventId: draft.json().id } });
+    assert.deepEqual(tiers.map(row => Number(row.price)), [0]);
+  } finally {
+    await prisma.event.deleteMany({ where: { organizerId: owner.id } });
+    await prisma.user.delete({ where: { id: owner.id } });
     await app.close();
   }
 });
