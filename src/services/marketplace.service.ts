@@ -88,11 +88,7 @@ export async function getListing(listingId: string) {
         },
       },
       seller: { include: { profile: { select: { displayName: true, avatarUrl: true } } } },
-      offers: {
-        where: { status: 'pending' },
-        include: { buyer: { include: { profile: { select: { displayName: true } } } } },
-        orderBy: { offerAmount: 'desc' },
-      },
+      _count: { select: { offers: { where: { status: 'pending' } } } },
     },
   });
 
@@ -396,37 +392,79 @@ export async function makeOffer(listingId: string, buyerId: string, input: {
   offerAmount: number;
   note?: string;
 }) {
-  const listing = await prisma.marketplaceListing.findUnique({
-    where: { id: listingId },
-    include: {
-      seller: { include: { profile: true } },
-      ticket: { include: { event: { select: { title: true } } } },
-    },
-  });
-
-  if (!listing || listing.status !== 'active') {
-    throw Object.assign(new Error('Listing not found'), { statusCode: 404 });
-  }
-  if (listing.sellerId === buyerId) {
-    throw Object.assign(new Error('Cannot offer on your own listing'), { statusCode: 400 });
-  }
-
-  // Withdraw any existing pending offer from this buyer
-  await prisma.marketplaceOffer.updateMany({
-    where: { listingId, buyerId, status: 'pending' },
-    data: { status: 'withdrawn' },
-  });
-
-  const offer = await prisma.marketplaceOffer.create({
-    data: { listingId, buyerId, offerAmount: input.offerAmount, note: input.note },
+  const { listing, offer } = await prisma.$transaction(async tx => {
+    await tx.$queryRaw`SELECT id FROM marketplace_listings WHERE id = ${listingId} FOR UPDATE`;
+    const listing = await tx.marketplaceListing.findUnique({
+      where: { id: listingId },
+      include: {
+        seller: { include: { profile: true } },
+        ticket: { include: { event: { select: { title: true, startsAt: true, status: true } } } },
+      },
+    });
+    const now = new Date();
+    if (!listing || listing.status !== 'active' || (listing.expiresAt && listing.expiresAt <= now) ||
+        listing.ticket.status !== 'valid' || listing.ticket.ownerId !== listing.sellerId ||
+        listing.ticket.event.status !== 'published' || listing.ticket.event.startsAt <= now) {
+      throw Object.assign(new Error('Listing not found'), { statusCode: 404 });
+    }
+    if (listing.sellerId === buyerId) {
+      throw Object.assign(new Error('Cannot offer on your own listing'), { statusCode: 400 });
+    }
+    await tx.marketplaceOffer.updateMany({
+      where: { listingId, buyerId, status: 'pending' },
+      data: { status: 'withdrawn', respondedAt: now },
+    });
+    const offer = await tx.marketplaceOffer.create({
+      data: { listingId, buyerId, sellerId: listing.sellerId, offerAmount: input.offerAmount, note: input.note },
+    });
+    return { listing, offer };
   });
 
   // Notify seller
   const sellerName = listing.seller.profile?.displayName ?? 'Organizer';
-  const tpl = offerReceivedTemplate(sellerName, `$${input.offerAmount}`, listing.ticket.event.title);
+  const tpl = offerReceivedTemplate(sellerName, `${listing.currency} ${offer.offerAmount.toFixed(2)}`, listing.ticket.event.title);
   dispatchEmail({ to: listing.seller.email, ...tpl }).catch(() => {});
 
   return offer;
+}
+
+export async function listMyMarketplaceOffers(userId: string) {
+  const rows = await prisma.marketplaceOffer.findMany({
+    where: { OR: [{ buyerId: userId }, { sellerId: userId }] },
+    orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+    take: 50,
+    include: {
+      listing: { include: { ticket: { include: { event: true } } } },
+      buyer: { select: { emailVerifiedAt: true } },
+      smileResaleCheckouts: {
+        where: { OR: [{ resolvedAt: null }, { payment: { status: 'completed' } }] },
+        select: { resolvedAt: true, payment: { select: { status: true } } },
+        take: 1,
+      },
+    },
+  });
+  const now = new Date();
+  return rows.map(offer => {
+    const { listing } = offer;
+    const { ticket } = listing;
+    const received = offer.sellerId === userId;
+    const current = listing.sellerId === offer.sellerId && offer.createdAt >= listing.listedAt;
+    const eligible = current && listing.currency === 'USD' && ticket.status === 'valid' &&
+      ticket.ownerId === listing.sellerId && !ticket.tonNftAddress &&
+      ticket.event.status === 'published' && ticket.event.startsAt > now &&
+      (!listing.expiresAt || listing.expiresAt > now);
+    const checkout = offer.smileResaleCheckouts[0];
+    const reserved = current && listing.status === 'reserved' && offer.status === 'accepted' && !!offer.sandboxAcceptedAt;
+    return {
+      id: offer.id, listingId: listing.id, eventTitle: ticket.event.title, amount: offer.offerAmount.toFixed(2),
+      currency: listing.currency, note: offer.note, direction: received ? 'received' : 'sent',
+      status: checkout?.payment.status === 'completed' ? 'paid' : checkout ? 'payment_pending' : offer.status,
+      canAccept: received && eligible && listing.status === 'active' && offer.status === 'pending' && !!offer.buyer.emailVerifiedAt,
+      canReject: received && current && offer.status === 'pending',
+      canRelease: received && reserved && !checkout,
+      canPay: !received && reserved && eligible && !checkout,
+    };
+  });
 }
 
 // ─── Accept offer — seller confirms, initiates payment from buyer ─────────────
@@ -451,24 +489,22 @@ export async function acceptOffer(offerId: string, sellerId: string, listingId?:
   // Atomically reserve the listing so no other buyer can purchase while the accepted buyer pays.
   // Uses updateMany(WHERE status=active) as a conditional claim — if count=0 the listing was
   // already sold/reserved by a concurrent request.
-  const reserved = await prisma.marketplaceListing.updateMany({
-    where: { id: offer.listingId, status: 'active' },
-    data: { status: 'reserved' },
-  });
-  if (reserved.count === 0) {
-    throw Object.assign(new Error('Listing is no longer available'), { statusCode: 409 });
-  }
+  await prisma.$transaction(async tx => {
+    const reserved = await tx.marketplaceListing.updateMany({
+      where: { id: offer.listingId, sellerId, status: 'active', listedAt: { lte: offer.createdAt } },
+      data: { status: 'reserved' },
+    });
+    if (!reserved.count) throw Object.assign(new Error('Listing is no longer available'), { statusCode: 409 });
 
-  // Accept this offer and reject all other pending offers
-  await prisma.marketplaceOffer.update({
-    where: { id: offerId },
-    data: { status: 'accepted', respondedAt: new Date() },
-  });
-
-  // Reject all other pending offers
-  await prisma.marketplaceOffer.updateMany({
-    where: { listingId: offer.listingId, status: 'pending', id: { not: offerId } },
-    data: { status: 'rejected' },
+    const accepted = await tx.marketplaceOffer.updateMany({
+      where: { id: offerId, status: 'pending' },
+      data: { status: 'accepted', respondedAt: new Date() },
+    });
+    if (!accepted.count) throw Object.assign(new Error('Offer is no longer pending'), { statusCode: 409 });
+    await tx.marketplaceOffer.updateMany({
+      where: { listingId: offer.listingId, status: 'pending' },
+      data: { status: 'rejected' },
+    });
   });
 
   return {
@@ -494,6 +530,7 @@ export async function initiateOfferPayment(opts: {
 
   if (!offer) throw Object.assign(new Error('Offer not found'), { statusCode: 404 });
   if (offer.buyerId !== opts.buyerId) throw Object.assign(new Error('Forbidden'), { statusCode: 403 });
+  if (offer.sandboxAcceptedAt) throw Object.assign(new Error('Use Smile&Pay checkout for this offer'), { statusCode: 409 });
   if (offer.status !== 'accepted') throw Object.assign(new Error('Offer is not in accepted state'), { statusCode: 400 });
   // Listing must be 'reserved' (set by acceptOffer)
   if (offer.listing.status !== 'reserved') throw Object.assign(new Error('Listing is not reserved for this offer'), { statusCode: 400 });
@@ -575,13 +612,16 @@ export async function rejectOffer(offerId: string, sellerId: string, listingId?:
   });
 
   if (!offer) throw Object.assign(new Error('Offer not found'), { statusCode: 404 });
-  if (offer.listing.sellerId !== sellerId) throw Object.assign(new Error('Forbidden'), { statusCode: 403 });
+  if (offer.listing.sellerId !== sellerId || (offer.sellerId && offer.sellerId !== sellerId) ||
+      offer.createdAt < offer.listing.listedAt) throw Object.assign(new Error('Forbidden'), { statusCode: 403 });
   if (listingId && offer.listingId !== listingId) {
     throw Object.assign(new Error('Offer does not belong to this listing'), { statusCode: 404 });
   }
 
-  return prisma.marketplaceOffer.update({
-    where: { id: offerId },
+  const rejected = await prisma.marketplaceOffer.updateMany({
+    where: { id: offerId, status: 'pending' },
     data: { status: 'rejected', respondedAt: new Date() },
   });
+  if (!rejected.count) throw Object.assign(new Error('Offer is no longer pending'), { statusCode: 409 });
+  return prisma.marketplaceOffer.findUniqueOrThrow({ where: { id: offerId } });
 }

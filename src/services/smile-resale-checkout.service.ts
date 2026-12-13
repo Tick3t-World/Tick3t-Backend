@@ -15,6 +15,7 @@ function present(checkout: Checkout) {
   return {
     paymentId: checkout.paymentId,
     listingId: checkout.listingId,
+    offerId: checkout.offerId,
     eventTitle: checkout.listing.ticket.event.title,
     status: checkout.payment.status === 'processing' ? 'reconciliation_required' : checkout.payment.status,
     tickets: checkout.payment.ticketIdsJson,
@@ -32,14 +33,67 @@ async function lockListing(tx: Prisma.TransactionClient, eventId: string, ticket
   await tx.$queryRaw`SELECT id FROM marketplace_listings WHERE id = ${listingId} FOR UPDATE`;
 }
 
+type ResaleListing = Checkout['listing'];
+
+function canTransfer(listing: ResaleListing) {
+  const { ticket } = listing;
+  return ticket.status === 'valid' && ticket.ownerId === listing.sellerId &&
+    !ticket.tonNftAddress && ticket.event.status === 'published';
+}
+
+function canOffer(listing: ResaleListing, now: Date) {
+  return canTransfer(listing) && listing.ticket.event.startsAt > now &&
+    (!listing.expiresAt || listing.expiresAt > now) && listing.currency === 'USD';
+}
+
+export async function respondToSmileResaleOffer(offerId: string, sellerId: string, action: 'accept' | 'release') {
+  return prisma.$transaction(async tx => {
+    const location = await tx.marketplaceOffer.findUnique({
+      where: { id: offerId }, select: {
+        listingId: true, listing: { select: { ticketId: true, ticket: { select: { eventId: true } } } },
+      },
+    });
+    if (!location) throw unavailable();
+    await lockListing(tx, location.listing.ticket.eventId, location.listing.ticketId, location.listingId);
+    const offer = await tx.marketplaceOffer.findUnique({
+      where: { id: offerId },
+      include: { listing: checkoutInclude.listing, buyer: { select: { emailVerifiedAt: true } } },
+    });
+    if (!offer || offer.sellerId !== sellerId || offer.listing.sellerId !== sellerId ||
+        offer.createdAt < offer.listing.listedAt) throw unavailable();
+    const { listing } = offer;
+    const now = new Date();
+    if (action === 'accept') {
+      if (offer.status === 'accepted' && offer.sandboxAcceptedAt && listing.status === 'reserved') return { status: 'accepted' };
+      if (offer.status !== 'pending' || listing.status !== 'active' || !canOffer(listing, now) ||
+          !offer.buyer.emailVerifiedAt || offer.offerAmount.lte(0)) throw unavailable();
+      const accepted = await tx.marketplaceOffer.updateMany({
+        where: { id: offerId, status: 'pending' },
+        data: { status: 'accepted', sandboxAcceptedAt: now, respondedAt: now },
+      });
+      if (!accepted.count) throw unavailable();
+      await tx.marketplaceListing.update({ where: { id: listing.id }, data: { status: 'reserved' } });
+      return { status: 'accepted' };
+    }
+    if (offer.status !== 'accepted' || !offer.sandboxAcceptedAt || listing.status !== 'reserved') throw unavailable();
+    const checkout = await tx.smileResaleCheckout.findFirst({ where: { listingId: listing.id, resolvedAt: null } });
+    if (checkout) throw Object.assign(new Error('An active payment must be resolved before releasing this offer'), { statusCode: 409 });
+    await tx.marketplaceOffer.update({ where: { id: offerId }, data: { status: 'rejected', respondedAt: now } });
+    await tx.marketplaceListing.update({
+      where: { id: listing.id }, data: { status: canOffer(listing, now) ? 'active' : 'expired' },
+    });
+    return { status: 'rejected' };
+  });
+}
+
 export async function beginSmileResaleCheckout(
   userId: string,
-  input: { listingId: string; checkoutKey: string; priceMinor: number },
+  input: { listingId: string; checkoutKey: string; priceMinor: number; offerId?: string },
   gateway: SmilePayGateway,
   urls: NonNullable<ReturnType<typeof smileSandboxReturnUrls>>,
 ) {
   const reference = 'T3S-' + createHash('sha256')
-    .update(JSON.stringify(['resale', userId, input.listingId, input.checkoutKey])).digest('hex').slice(0, 32);
+    .update(JSON.stringify(['resale', userId, input.listingId, input.checkoutKey, ...(input.offerId ? [input.offerId] : [])])).digest('hex').slice(0, 32);
   const order = await prisma.$transaction(async tx => {
     const location = await tx.marketplaceListing.findUnique({
       where: { id: input.listingId }, select: { ticketId: true, ticket: { select: { eventId: true } } },
@@ -59,14 +113,19 @@ export async function beginSmileResaleCheckout(
     const listing = await tx.marketplaceListing.findUnique({
       where: { id: input.listingId }, include: checkoutInclude.listing.include,
     });
-    const now = new Date();
-    if (!listing || listing.status !== 'active' || listing.sellerId === userId ||
-        listing.ticket.ownerId !== listing.sellerId || listing.ticket.status !== 'valid' || listing.ticket.tonNftAddress ||
-        listing.ticket.event.status !== 'published' || listing.ticket.event.startsAt <= now ||
-        (listing.expiresAt && listing.expiresAt <= now) || listing.currency !== 'USD' ||
-        listing.askingPrice.lte(0) || listing.askingPrice.mul(100).toNumber() !== input.priceMinor) {
-      throw unavailable();
-    }
+    const offer = input.offerId ? await tx.marketplaceOffer.findUnique({ where: { id: input.offerId } }) : null;
+    const amount = offer?.offerAmount ?? listing?.askingPrice;
+    if (!listing || !canOffer(listing, new Date()) || listing.sellerId === userId ||
+        listing.status !== (input.offerId ? 'reserved' : 'active') ||
+        !amount || amount.lte(0) || amount.mul(100).toNumber() !== input.priceMinor) throw unavailable();
+
+    if (input.offerId && (!offer || !offer.sandboxAcceptedAt || offer.status !== 'accepted' ||
+        offer.listingId !== listing.id || offer.buyerId !== userId || offer.sellerId !== listing.sellerId ||
+        offer.createdAt < listing.listedAt)) throw unavailable();
+
+    if (offer && await tx.smileResaleCheckout.findFirst({
+      where: { listingId: listing.id, resolvedAt: null },
+    })) throw Object.assign(new Error('A checkout is already open for this offer'), { statusCode: 409 });
 
     const buyer = await tx.user.findUniqueOrThrow({
       where: { id: userId }, select: { email: true, emailVerifiedAt: true },
@@ -78,8 +137,9 @@ export async function beginSmileResaleCheckout(
       data: {
         sellerId: listing.sellerId,
         listing: { connect: { id: listing.id } },
+        ...(offer && { offer: { connect: { id: offer.id } } }),
         payment: { create: {
-          userId, eventId: location.ticket.eventId, amount: listing.askingPrice, currency: 'USD',
+          userId, eventId: location.ticket.eventId, amount, currency: 'USD',
           paymentMethod: 'smilepay_zw', providerReference: reference,
           metadataJson: { type: 'sandbox_resale_checkout' },
         } },
@@ -135,16 +195,18 @@ export async function refreshSmileResaleCheckout(criteria: Prisma.SmileResaleChe
     if (payment.status !== 'pending') return present(checkout);
     const { ticket } = listing;
     const ownsReservation = listing.status === 'reserved' && listing.sellerId === sellerId;
-    const canTransfer = ticket.status === 'valid' && ticket.ownerId === sellerId && !ticket.tonNftAddress &&
-      ticket.event.status === 'published';
+    const transferable = canTransfer(listing);
     const now = new Date();
 
-    if (evidence.state === 'paid' && (!ownsReservation || !canTransfer)) {
+    if (evidence.state === 'paid' && (!ownsReservation || !transferable)) {
       const updated = await tx.payment.update({ where: { id: payment.id }, data: { status: 'processing' } });
       return present({ ...checkout, payment: updated });
     }
     if (evidence.state === 'failed' && ownsReservation) {
-      const canRelist = canTransfer && ticket.event.startsAt > now && (!listing.expiresAt || listing.expiresAt > now);
+      const canRelist = canOffer(listing, now);
+      if (checkout.offerId) await tx.marketplaceOffer.update({
+        where: { id: checkout.offerId }, data: { status: 'rejected', respondedAt: now },
+      });
       await tx.marketplaceListing.update({
         where: { id: listing.id }, data: { status: canRelist ? 'active' : 'expired' },
       });

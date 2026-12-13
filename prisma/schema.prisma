@@ -465,20 +465,24 @@ model MarketplaceListing {
 }
 
 model MarketplaceOffer {
-  id          String      @id @default(cuid())
-  listingId   String
-  buyerId     String
-  offerAmount Decimal     @db.Decimal(10, 2)
-  note        String?
-  status      OfferStatus @default(pending)
-  createdAt   DateTime    @default(now())
-  respondedAt DateTime?
+  id               String      @id @default(cuid())
+  listingId        String
+  buyerId          String
+  sellerId         String?
+  offerAmount      Decimal     @db.Decimal(10, 2)
+  note             String?
+  status           OfferStatus @default(pending)
+  createdAt        DateTime    @default(now())
+  respondedAt      DateTime?
+  sandboxAcceptedAt DateTime?
 
-  listing MarketplaceListing @relation(fields: [listingId], references: [id], onDelete: Cascade)
-  buyer   User               @relation(fields: [buyerId], references: [id])
+  listing              MarketplaceListing    @relation(fields: [listingId], references: [id], onDelete: Cascade)
+  buyer                User                  @relation(fields: [buyerId], references: [id])
+  smileResaleCheckouts SmileResaleCheckout[]
 
   @@index([listingId])
   @@index([buyerId])
+  @@index([sellerId])
   @@map("marketplace_offers")
 }
 
@@ -1373,12 +1377,15 @@ model SmileResaleCheckout {
   paymentId String @id
   listingId String
   sellerId String
+  offerId String?
   redirectUrl String?
   resolvedAt DateTime?
 
   payment Payment @relation(fields: [paymentId], references: [id], onDelete: Restrict)
   listing MarketplaceListing @relation(fields: [listingId], references: [id], onDelete: Restrict)
+  offer MarketplaceOffer? @relation(fields: [offerId], references: [id], onDelete: Restrict)
 
   @@index([listingId])
+  @@index([offerId])
   @@map("smile_resale_checkouts")
 }

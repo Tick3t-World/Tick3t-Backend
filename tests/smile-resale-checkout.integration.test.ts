@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { test } from 'node:test';
 import prisma from '../src/lib/prisma';
-import { cancelListing, createListing } from '../src/services/marketplace.service';
-import { beginSmileResaleCheckout, listSmileResaleCheckouts, refreshSmileResaleCheckout } from '../src/services/smile-resale-checkout.service';
+import { cancelListing, createListing, initiateOfferPayment, listMyMarketplaceOffers, makeOffer, rejectOffer } from '../src/services/marketplace.service';
+import { beginSmileResaleCheckout, listSmileResaleCheckouts, refreshSmileResaleCheckout, respondToSmileResaleOffer } from '../src/services/smile-resale-checkout.service';
 import { smileSandboxReturnUrls } from '../src/services/smile-ticket-checkout.service';
 import { transferTicket } from '../src/services/ticket.service';
 import type { SmilePayGateway } from '../src/lib/smilepay';
@@ -40,7 +40,7 @@ test('sandbox resale holds a single listing and rotates admission only after pay
   const gateway: SmilePayGateway = {
     async initiate(order) {
       hostedRequests++;
-      assert.equal(order.amountMinor, input.priceMinor);
+      assert.equal(order.amountMinor, amountMinor);
       assert.match(order.returnUrl, /^https:\/\/web.example.test\/marketplace\?resaleCheckout=/);
       return 'https://zbnet.zb.co.zw/wallet_sandbox_checkout?test=only';
     },
@@ -71,15 +71,53 @@ test('sandbox resale holds a single listing and rotates admission only after pay
     assert.equal((await prisma.marketplaceListing.findUniqueOrThrow({ where: { id: listing.id } })).status, 'active');
     assert.equal((await prisma.ticket.findUniqueOrThrow({ where: { id: ticket.id } })).qrCodeSecret, suffix);
 
-    const retry = await beginSmileResaleCheckout(other.id, { ...input, checkoutKey: randomUUID() }, gateway, urls);
+    const original = await makeOffer(listing.id, other.id, { offerAmount: 8.75 });
+    const competing = await makeOffer(listing.id, buyer.id, { offerAmount: 8 });
+    await assert.rejects(respondToSmileResaleOffer(original.id, buyer.id, 'accept'), /no longer available/);
+    assert.equal((await listMyMarketplaceOffers(seller.id)).find(row => row.id === original.id)?.canAccept, true);
+    assert.equal((await listMyMarketplaceOffers(buyer.id)).some(row => row.id === original.id), false);
+    const responses = await Promise.allSettled([
+      respondToSmileResaleOffer(original.id, seller.id, 'accept'),
+      respondToSmileResaleOffer(competing.id, seller.id, 'accept'),
+    ]);
+    assert.equal(responses.filter(response => response.status === 'fulfilled').length, 1);
+    const accepted = responses[0].status === 'fulfilled' ? original : competing;
+    const pending = accepted === original ? competing : original;
+    await respondToSmileResaleOffer(accepted.id, seller.id, 'release');
+    assert.equal((await prisma.marketplaceOffer.findUniqueOrThrow({ where: { id: accepted.id } })).status, 'rejected');
+    await respondToSmileResaleOffer(pending.id, seller.id, 'accept');
+    const pendingInput = { ...input, offerId: pending.id, checkoutKey: randomUUID(), priceMinor: pending.offerAmount.mul(100).toNumber() };
+    await assert.rejects(beginSmileResaleCheckout(pending.buyerId, input, gateway, urls), /no longer available/);
+    await assert.rejects(beginSmileResaleCheckout(accepted.buyerId, pendingInput, gateway, urls), /no longer available/);
+    await assert.rejects(rejectOffer(pending.id, seller.id), /no longer pending/);
+    await assert.rejects(initiateOfferPayment({
+      offerId: pending.id, buyerId: pending.buyerId, buyerEmail: 'unused@example.test',
+    }), /Use Smile&Pay/);
+    amountMinor = pendingInput.priceMinor;
+    const failedOfferCheckout = await beginSmileResaleCheckout(pending.buyerId, pendingInput, gateway, urls);
+    assert.equal(failedOfferCheckout.offerId, pending.id);
+    await assert.rejects(respondToSmileResaleOffer(pending.id, seller.id, 'release'), /active payment/);
+    await assert.rejects(beginSmileResaleCheckout(pending.buyerId, { ...pendingInput, checkoutKey: randomUUID() }, gateway, urls), /already open/);
+    assert.equal((await refreshSmileResaleCheckout({ paymentId: failedOfferCheckout.paymentId }, gateway))?.status, 'failed');
+    assert.equal((await listMyMarketplaceOffers(pending.buyerId)).find(row => row.id === pending.id)?.status, 'rejected');
+
+    const winning = await makeOffer(listing.id, other.id, { offerAmount: 9.25 });
+    await respondToSmileResaleOffer(winning.id, seller.id, 'accept');
+    assert.equal((await listMyMarketplaceOffers(other.id)).find(row => row.id === winning.id)?.canPay, true);
+    const offerInput = { ...input, offerId: winning.id, checkoutKey: randomUUID(), priceMinor: 925 };
+    await assert.rejects(beginSmileResaleCheckout(other.id, { ...offerInput, priceMinor: 924 }, gateway, urls), /no longer available/);
+    amountMinor = 925;
+    const retry = await beginSmileResaleCheckout(other.id, offerInput, gateway, urls);
     const checkRetry = () => refreshSmileResaleCheckout({ paymentId: retry.paymentId }, gateway);
     state = 'paid';
-    amountMinor = 1249;
+    amountMinor = 924;
     await assert.rejects(checkRetry(), /does not match/);
-    amountMinor = 1250;
+    amountMinor = 925;
     const completed = await Promise.all([checkRetry(), checkRetry()]);
     assert.deepEqual(completed.map(row => row?.status), ['completed', 'completed']);
     assert.deepEqual(completed[0]?.tickets, [ticket.id]);
+    assert.equal(completed[0]?.amount, '9.25');
+    assert.equal((await listMyMarketplaceOffers(seller.id)).find(row => row.id === winning.id)?.status, 'paid');
     assert.equal(await prisma.ticketTransfer.count({ where: { ticketId: ticket.id, transferType: 'sale' } }), 1);
     const transferred = await prisma.ticket.findUniqueOrThrow({ where: { id: ticket.id } });
     assert.equal(transferred.ownerId, other.id);
@@ -87,6 +125,10 @@ test('sandbox resale holds a single listing and rotates admission only after pay
     assert.equal((await prisma.payment.findUniqueOrThrow({ where: { id: retry.paymentId } })).recipientAmount, null);
 
     const relisted = await createListing(other.id, { ticketId: ticket.id, askingPrice: 12.5 });
+    const historical = (await listMyMarketplaceOffers(seller.id)).find(row => row.id === winning.id);
+    assert.equal(historical?.direction, 'received');
+    assert.equal(historical?.canRelease, false);
+    amountMinor = 1250;
     const disputed = await beginSmileResaleCheckout(buyer.id, {
       ...input, listingId: relisted.id, checkoutKey: randomUUID(),
     }, gateway, urls);

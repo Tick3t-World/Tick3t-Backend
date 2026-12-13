@@ -4,7 +4,7 @@ import { authenticate } from '../../middleware/authenticate';
 import { getSmilePaySandbox, isSmilePayReference } from '../../lib/smilepay';
 import { config } from '../../config';
 import { beginSmileTicketCheckout, getPendingSmileTicketCheckout, refreshSmileTicketCheckout, smileSandboxReturnUrls } from '../../services/smile-ticket-checkout.service';
-import { beginSmileResaleCheckout, listSmileResaleCheckouts, refreshSmileResaleCheckout } from '../../services/smile-resale-checkout.service';
+import { beginSmileResaleCheckout, listSmileResaleCheckouts, refreshSmileResaleCheckout, respondToSmileResaleOffer } from '../../services/smile-resale-checkout.service';
 import { refreshSmileGiftCheckout } from '../../services/smile-gift-checkout.service';
 import * as paymentService from '../../services/payment.service';
 
@@ -59,10 +59,18 @@ export default async function paymentRoutes(fastify: FastifyInstance) {
     const configured = checkoutConfig();
     if (!configured) return reply.status(503).send({ error: 'Sandbox resale checkout is unavailable' });
     const input = z.object({
-      listingId: idSchema, priceMinor: z.number().int().min(1).max(9999999999),
+      listingId: idSchema, offerId: idSchema.optional(), priceMinor: z.number().int().min(1).max(9999999999),
       checkoutKey: z.string().regex(/^[a-zA-Z0-9_-]{16,128}$/),
     }).strict().parse(request.body);
     return reply.status(201).send(await beginSmileResaleCheckout(request.user!.sub, input, configured.gateway, configured.urls));
+  });
+
+  fastify.post('/smilepay/offers/:id/:action', {
+    preHandler: authenticate, config: { rateLimit: { max: 16, timeWindow: '1 minute' } },
+  }, async (request, reply) => {
+    const { id, action } = z.object({ id: idSchema, action: z.enum(['accept', 'release']) }).parse(request.params);
+    if (action === 'accept' && !checkoutConfig()) return reply.status(503).send({ error: 'Sandbox resale checkout is unavailable' });
+    return respondToSmileResaleOffer(id, request.user!.sub, action);
   });
 
   fastify.post('/smilepay/resale/:id/check', {

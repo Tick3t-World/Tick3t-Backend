@@ -2,7 +2,6 @@ import { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { authenticate, optionalAuthenticate } from '../../middleware/authenticate';
 import * as marketplaceService from '../../services/marketplace.service';
-import { formatMarketplaceListing } from '../../lib/formatters';
 
 export default async function marketplaceRoutes(fastify: FastifyInstance) {
   // GET /marketplace — public browse
@@ -18,6 +17,11 @@ export default async function marketplaceRoutes(fastify: FastifyInstance) {
       limit: z.coerce.number().default(20),
     }).parse(request.query);
     return marketplaceService.listMarketplace(filters);
+  });
+
+  fastify.get('/offers/mine', { preHandler: authenticate }, async (request, reply) => {
+    reply.header('Cache-Control', 'private, no-store');
+    return { offers: await marketplaceService.listMyMarketplaceOffers(request.user!.sub) };
   });
 
   // GET /marketplace/:listingId — public
@@ -72,7 +76,7 @@ export default async function marketplaceRoutes(fastify: FastifyInstance) {
   fastify.post('/:listingId/offer', { preHandler: authenticate }, async (request, reply) => {
     const { listingId } = request.params as { listingId: string };
     const input = z.object({
-      offerAmount: z.number().positive(),
+      offerAmount: z.number().min(0.01).max(99_999_999.99).refine(amount => Math.round(amount * 100) / 100 === amount),
       note: z.string().max(300).optional(),
     }).parse(request.body);
     const offer = await marketplaceService.makeOffer(listingId, request.user!.sub, input);
