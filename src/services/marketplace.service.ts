@@ -1,3 +1,5 @@
+import { latestAcquisition, assertTransferOpen } from '../lib/transfer-window';
+import { generateQrSecret } from '../lib/qrcode';
 import { randomBytes } from 'crypto';
 import prisma from '../lib/prisma';
 import { dispatchEmail } from '../lib/queue';
@@ -33,8 +35,8 @@ export async function listMarketplace(filters: {
     } : {}),
     ticket: {
       status: 'valid',
-      ...(category && { category }),
       event: {
+        ...(category && { category }),
         status: 'published',
         startsAt: { gt: now },
         ...(city && { locationCity: { contains: city, mode: 'insensitive' } }),
@@ -52,7 +54,7 @@ export async function listMarketplace(filters: {
       where,
       skip,
       take: Math.min(limit, 100),
-      orderBy,
+      orderBy: [orderBy, { id: "asc" }],
       include: {
         ticket: {
           include: {
@@ -62,7 +64,7 @@ export async function listMarketplace(filters: {
             ticketTier: { select: { name: true, price: true, currency: true } },
           },
         },
-        seller: { include: { profile: { select: { displayName: true, avatarUrl: true } } } },
+        seller: { select: { profile: { select: { displayName: true } }, organizerProfile: { select: { verificationStatus: true } } } },
         _count: { select: { offers: { where: { status: 'pending' } } } },
       },
     }),
@@ -87,12 +89,14 @@ export async function getListing(listingId: string) {
           ticketTier: true,
         },
       },
-      seller: { include: { profile: { select: { displayName: true, avatarUrl: true } } } },
+      seller: { select: { profile: { select: { displayName: true } }, organizerProfile: { select: { verificationStatus: true } } } },
       _count: { select: { offers: { where: { status: 'pending' } } } },
     },
   });
 
-  if (!listing || listing.status !== 'active') {
+  if (!listing || listing.status !== 'active' || (listing.expiresAt && listing.expiresAt <= new Date()) ||
+      listing.ticket.status !== 'valid' || listing.ticket.ownerId !== listing.sellerId ||
+      listing.ticket.event.status !== 'published' || listing.ticket.event.startsAt <= new Date()) {
     throw Object.assign(new Error('Listing not found'), { statusCode: 404 });
   }
 
@@ -111,13 +115,14 @@ export async function createListing(userId: string, input: {
     await tx.$queryRaw`SELECT id FROM tickets WHERE id = ${input.ticketId} FOR UPDATE`;
     const ticket = await tx.ticket.findUnique({
       where: { id: input.ticketId },
-      include: { event: true },
+      include: { event: true, transfersFrom: latestAcquisition },
     });
 
     if (!ticket) throw Object.assign(new Error('Ticket not found'), { statusCode: 404 });
     if (ticket.ownerId !== userId) throw Object.assign(new Error('Forbidden'), { statusCode: 403 });
     if (ticket.status !== 'valid') throw Object.assign(new Error('Ticket is not valid'), { statusCode: 400 });
-    if (ticket.event.startsAt < new Date()) {
+    assertTransferOpen(ticket);
+    if (ticket.event.status !== 'published' || ticket.event.startsAt <= new Date()) {
       throw Object.assign(new Error('Cannot list tickets for past events'), { statusCode: 400 });
     }
 
@@ -357,7 +362,7 @@ export async function completeResalePurchase(paymentId: string): Promise<void> {
       data: { status: 'rejected' },
     });
 
-    await tx.ticket.update({ where: { id: ticketId }, data: { ownerId: payment.userId } });
+    await tx.ticket.update({ where: { id: ticketId }, data: { ownerId: payment.userId, qrCodeSecret: generateQrSecret(randomBytes(8).toString('hex')) } });
     await tx.ticketTransfer.create({
       data: {
         ticketId,

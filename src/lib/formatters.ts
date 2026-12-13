@@ -1,3 +1,4 @@
+import { onSale } from './sale-window';
 /**
  * Response formatters — shape Prisma objects into the canonical API responses
  * that all three clients (Tick3t mobile, digital-event-key-74, Vouch-mobile) expect.
@@ -43,12 +44,16 @@ function eventStatus(startsAt: Date, endsAt?: Date | null): 'upcoming' | 'active
  * original Prisma fields are kept alongside for consumers that need them.
  */
 export function formatEvent(e: any) {
-  const tiers = (e.ticketTiers ?? []).map((t: any) => ({
+  const now = new Date();
+  const tiers = (e.ticketTiers ?? []).filter((tier: any) => onSale(tier, now)).map((t: any) => ({
     ...t,
     perks: Array.isArray(t.perksJson) ? t.perksJson : [],
     benefits: Array.isArray(t.perksJson) ? t.perksJson : [],
   }));
 
+  // Keep sold-out tiers visible, but prefer an option that can still be purchased.
+  tiers.sort((a: any, b: any) => Number(a.remainingSupply === 0) - Number(b.remainingSupply === 0)
+    || Number(a.price) - Number(b.price));
   const lowestTier = tiers[0] ?? null;
   const totalRemaining = tiers.reduce((s: number, t: any) => s + (Number(t.remainingSupply) || 0), 0);
   const totalCapacity = Number(e.totalCapacity) || 0;
@@ -145,8 +150,8 @@ export function formatPurchasedTicket(t: any) {
   const now = new Date();
 
   let status: 'upcoming' | 'past' | 'cancelled' = 'upcoming';
-  if (t.status === 'cancelled' || t.status === 'refunded') status = 'cancelled';
-  else if (startsAt && startsAt < now) status = 'past';
+  if (event.status === 'cancelled' || t.status === 'cancelled' || t.status === 'refunded') status = 'cancelled';
+  else if (t.status !== 'valid' || (startsAt && startsAt < now)) status = 'past';
 
   return {
     // Raw fields
@@ -199,6 +204,7 @@ export function formatMarketplaceListing(l: any) {
     // Raw fields
     id: l.id,
     ticketId: l.ticketId,
+    description: l.description ?? null,
     askingPrice: Number(l.askingPrice),
     status: l.status,
     createdAt: l.listedAt,

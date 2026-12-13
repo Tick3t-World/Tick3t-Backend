@@ -122,6 +122,8 @@ test('the sandbox is unavailable on the default deployment without credentials',
   try {
     const availability = await app.inject({ url: '/payments/smilepay/availability' });
     assert.deepEqual(availability.json(), { sandbox: false });
+    const options = await app.inject({ url: '/payments/ticket-options' });
+    assert.deepEqual(options.json(), { currencies: ['USD'], free: true, hosted: null });
     const callback = await app.inject({
       method: 'POST', url: '/payments/smilepay/callback',
       payload: { orderReference: 'T3S-' + 'a'.repeat(32), status: 'PAID' },

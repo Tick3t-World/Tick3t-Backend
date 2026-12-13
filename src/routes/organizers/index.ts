@@ -1,3 +1,5 @@
+import { config } from '../../config';
+import { uploadImage } from '../../lib/storage';
 import { FastifyInstance } from 'fastify';
 import { Prisma } from '@prisma/client';
 import prisma from '../../lib/prisma';
@@ -11,6 +13,30 @@ import { createOrganizerVoucher, listOrganizerVouchers, disableOrganizerVoucher 
 
 export default async function organizerRoutes(fastify: FastifyInstance) {
   fastify.addHook('preHandler', authenticate);
+
+  fastify.post('/me/event-artwork', {
+    preHandler: requireRole('organizer', 'admin'), config: { rateLimit: { max: 10, timeWindow: '1 hour' } },
+  }, async (request, reply) => {
+    const id = request.user!.sub;
+    const profile = await prisma.organizerProfile.findUnique({ where: { id }, select: { id: true } });
+    if (!profile) return reply.code(403).send({ error: 'Organizer profile required' });
+    const file = await request.file({ limits: { fileSize: 2 * 1024 * 1024, files: 1, parts: 1 } });
+    if (!file) return reply.code(400).send({ error: 'Image required' });
+    const bytes = await file.toBuffer();
+    if (file.file.truncated) return reply.code(413).send({ error: 'Image exceeds 2 MB' });
+    const valid = (file.mimetype === 'image/png' && bytes.subarray(0, 8).equals(Buffer.from('89504e470d0a1a0a', 'hex'))) ||
+      (file.mimetype === 'image/jpeg' && bytes.subarray(0, 3).equals(Buffer.from('ffd8ff', 'hex'))) ||
+      (file.mimetype === 'image/webp' && bytes.toString('ascii', 0, 4) === 'RIFF' && bytes.toString('ascii', 8, 12) === 'WEBP');
+    if (!valid) return reply.code(400).send({ error: 'Use a PNG, JPEG or WebP image' });
+    const { cloudName, apiKey, apiSecret } = config.cloudinary;
+    if (!cloudName || !apiKey || !apiSecret) return reply.code(503).send({ error: 'Event artwork storage unavailable' });
+    try {
+      const { url } = await uploadImage(bytes, 'events/' + id);
+      return reply.code(201).send({ url });
+    } catch {
+      return reply.code(502).send({ error: 'Event artwork upload failed' });
+    }
+  });
 
   // Voucher management is scoped to the authenticated organizer, never a client-supplied owner.
   fastify.get('/me/vouchers', { preHandler: requireRole('organizer', 'admin') }, async (request, reply) => {

@@ -23,6 +23,13 @@ test('central event publishing, preferences, waitlist and free checkout share pe
       currentStep: 2, eventData: { title: 'My saved draft' }, ticketDesign: {},
       generationConfig: {}, ticketFeatures: {}, pricingData: {},
     };
+    const artwork = (headers: typeof organizerHeaders) => app.inject({
+      method: 'POST', url: '/organizers/me/event-artwork',
+      headers: { ...headers, 'content-type': 'multipart/form-data; boundary=upload' },
+      payload: '--upload\r\nContent-Disposition: form-data; name="file"; filename="art.png"\r\nContent-Type: image/png\r\n\r\ninvalid\r\n--upload--\r\n',
+    });
+    assert.equal((await artwork(attendeeHeaders)).statusCode, 403);
+    assert.equal((await artwork(organizerHeaders)).statusCode, 400);
     const draftUrl = '/organizers/me/event-draft';
     const savedDraft = await app.inject({ method: 'PUT', url: draftUrl, headers: organizerHeaders, payload: draft });
     assert.equal(savedDraft.statusCode, 204, savedDraft.body);
@@ -139,5 +146,47 @@ test('organizer interest is private, reversible and independent of the applicati
   } finally {
     await app.close();
     await prisma.user.delete({ where: { id: user.id } });
+  }
+});
+
+test('publishing validates tier pricing and expires early inventory consistently across reads and claims', async () => {
+  const app = await buildApp();
+  const suffix = randomUUID();
+  const owner = await prisma.user.create({ data: { email: suffix + '@example.test', organizerProfile: { create: {} } } });
+  const headers = { authorization: 'Bearer ' + signAccessToken({ sub: owner.id, email: owner.email, role: 'organizer' }) };
+  const deadline = new Date(Date.now() + 3600000).toISOString();
+  const publish = (early: Record<string, unknown>) => app.inject({
+    method: 'POST', url: '/events/publish', headers, payload: {
+      title: 'Sale ' + suffix, startsAt: new Date(Date.now() + 7200000).toISOString(), totalCapacity: 5,
+      tiers: [{ name: 'Standard', price: 12.25, totalSupply: 3 },
+        { name: 'Early', tierType: 'early_bird', price: 0, totalSupply: 2, saleEndsAt: deadline, ...early }],
+    },
+  });
+  try {
+    for (const invalid of [{ currency: 'GBP' }, { price: 1.001 }, { saleEndsAt: new Date(0).toISOString() },
+      { saleEndsAt: new Date(Date.now() + 10800000).toISOString() }]) {
+      assert.equal((await publish(invalid)).statusCode, 400);
+    }
+    const result = await publish({ perks: ['Entry'] });
+    assert.equal(result.statusCode, 201, result.body);
+    const event = result.json();
+    assert.equal(event.available, 5);
+    assert.equal(event.tiers[0].saleEndsAt, deadline);
+    assert.deepEqual(event.tiers[0].perks, ['Entry']);
+    const ticketTierId = event.tiers[0].id;
+    await prisma.ticketTier.update({ where: { id: ticketTierId }, data: { saleEndsAt: new Date(0) } });
+    const url = '/events/' + event.id;
+    const details = (await app.inject({ url })).json();
+    assert.equal(details.available, 3);
+    assert.equal(details.price, 12.25);
+    assert.equal(details.ticketTiers.length, 1);
+    assert.equal((await app.inject({ url: url + '/purchase-status', headers })).json().available, 3);
+    const claim = await app.inject({ url: url + '/claim', method: 'POST', headers,
+      payload: { ticketTierId, quantity: 1, checkoutKey: randomUUID() } });
+    assert.equal(claim.statusCode, 409, claim.body);
+  } finally {
+    await app.close();
+    await prisma.event.deleteMany({ where: { organizerId: owner.id } });
+    await prisma.user.delete({ where: { id: owner.id } });
   }
 });

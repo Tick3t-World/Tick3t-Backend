@@ -8,13 +8,13 @@ export default async function marketplaceRoutes(fastify: FastifyInstance) {
   fastify.get('/', { preHandler: optionalAuthenticate }, async (request) => {
     const filters = z.object({
       search: z.string().optional(),
-      category: z.string().optional(),
+      category: z.enum(['music','sports','arts','tech','food','business','education','charity','other']).optional(),
       priceMin: z.coerce.number().optional(),
       priceMax: z.coerce.number().optional(),
       city: z.string().optional(),
       sortBy: z.enum(['date', 'price_asc', 'price_desc']).default('date'),
-      page: z.coerce.number().default(1),
-      limit: z.coerce.number().default(20),
+      page: z.coerce.number().int().positive().default(1),
+      limit: z.coerce.number().int().positive().max(100).default(20),
     }).parse(request.query);
     return marketplaceService.listMarketplace(filters);
   });

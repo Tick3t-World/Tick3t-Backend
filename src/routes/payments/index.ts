@@ -17,6 +17,11 @@ export default async function paymentRoutes(fastify: FastifyInstance) {
     return gateway && urls ? { gateway, urls } : null;
   };
 
+  fastify.get('/ticket-options', async (_request, reply) => {
+    reply.header('Cache-Control', 'no-store');
+    return { currencies: ['USD'], free: true, hosted: checkoutConfig() ? 'smilepay_sandbox' : null };
+  });
+
   fastify.get('/smilepay/availability', async () => ({ sandbox: checkoutConfig() !== null }));
 
   fastify.post('/smilepay/tickets', {

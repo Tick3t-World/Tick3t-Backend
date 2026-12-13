@@ -1,3 +1,4 @@
+import { onSale } from '../../lib/sale-window';
 import { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { authenticate, optionalAuthenticate } from '../../middleware/authenticate';
@@ -17,7 +18,10 @@ const createEventSchema = z.object({
   startsAt: z.string().datetime(),
   endsAt: z.string().datetime().optional(),
   totalCapacity: z.number().int().positive(),
-  settings: z.record(z.unknown()).optional(),
+  settings: z.object({
+    purchaseLimitPerAccount: z.number().int().positive().optional(),
+    transferCooldownHours: z.number().int().positive().max(2147483647).optional(),
+  }).passthrough().optional(),
 });
 
 const tierSchema = z.object({
@@ -79,7 +83,10 @@ export default async function eventRoutes(fastify: FastifyInstance) {
   });
 
   fastify.post('/publish', { preHandler: [authenticate, requireRole('organizer', 'admin')] }, async (request, reply) => {
-    const input = createEventSchema.extend({ tiers: z.array(tierSchema).min(1).max(50) }).parse(request.body);
+    const input = createEventSchema.extend({ tiers: z.array(tierSchema.extend({
+      currency: z.literal('USD').default('USD'),
+      price: z.number().nonnegative().max(99999999.99).multipleOf(0.01),
+    })).min(1).max(50) }).parse(request.body);
     const event = await eventService.createPublishedEvent(request.user!.sub, input);
     return reply.status(201).send(event);
   });
@@ -103,7 +110,7 @@ export default async function eventRoutes(fastify: FastifyInstance) {
   fastify.put('/:id', { preHandler: [authenticate, requireRole('organizer', 'admin')] }, async (request) => {
     const { id } = request.params as { id: string };
     await assertEventOwner(id, request.user!.sub, request.user!.role);
-    return eventService.updateEvent(id, request.user!.sub, request.body as any);
+    return eventService.updateEvent(id, request.user!.sub, createEventSchema.partial().strict().parse(request.body));
   });
 
   // POST /events/:id/publish — must own the event
@@ -140,7 +147,11 @@ export default async function eventRoutes(fastify: FastifyInstance) {
   fastify.get('/:id/tiers', async (request) => {
     const { id } = request.params as { id: string };
     const prisma = (await import('../../lib/prisma')).default;
-    return { tiers: await prisma.ticketTier.findMany({ where: { eventId: id }, orderBy: { price: 'asc' } }) };
+    const now = new Date();
+    const tiers = await prisma.ticketTier.findMany({
+      where: { eventId: id, event: { status: 'published' } }, orderBy: { price: 'asc' },
+    });
+    return { tiers: tiers.filter(tier => onSale(tier, now)) };
   });
 
   // POST /events/:id/tiers — must own the event

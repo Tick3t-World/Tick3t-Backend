@@ -1,3 +1,4 @@
+import { cooldownHours } from '../lib/transfer-window';
 import { customAlphabet } from 'nanoid';
 import prisma from '../lib/prisma';
 import { Prisma, type EventCategory, type TicketTierType } from '@prisma/client';
@@ -159,10 +160,19 @@ function eventCreateData(organizerId: string, input: Parameters<typeof createEve
 }
 
 export async function createPublishedEvent(organizerId: string, input: Parameters<typeof createEvent>[1] & {
-  tiers: Array<{ name: string; description?: string; price: number; currency: string; totalSupply: number }>;
+  tiers: Array<{ name: string; description?: string; price: number; currency: string; totalSupply: number;
+    tierType?: TicketTierType; saleStartsAt?: string; saleEndsAt?: string; perks?: unknown[] }>;
 }) {
   if (new Date(input.startsAt) <= new Date() || (input.endsAt && new Date(input.endsAt) <= new Date(input.startsAt))) {
     throw Object.assign(new Error('Enter a future start time and an end time after the start'), { statusCode: 400 });
+  }
+  for (const tier of input.tiers) {
+    const start = tier.saleStartsAt ? Date.parse(tier.saleStartsAt) : Date.now();
+    const end = tier.saleEndsAt ? Date.parse(tier.saleEndsAt) : Date.parse(input.startsAt);
+    if ((tier.tierType === 'early_bird' && !tier.saleEndsAt) || end <= Math.max(start, Date.now()) ||
+        end > Date.parse(input.startsAt)) {
+      throw Object.assign(new Error('Ticket sales must end after opening and by the event start'), { statusCode: 400 });
+    }
   }
   if (input.tiers.reduce((sum, tier) => sum + tier.totalSupply, 0) !== input.totalCapacity) {
     throw Object.assign(new Error('Ticket tier quantities must match the event capacity'), { statusCode: 400 });
@@ -172,7 +182,9 @@ export async function createPublishedEvent(organizerId: string, input: Parameter
       data: {
         ...eventCreateData(organizerId, input),
         status: 'published',
-        ticketTiers: { create: input.tiers.map(tier => ({ ...tier, remainingSupply: tier.totalSupply })) },
+        ticketTiers: { create: input.tiers.map(({ perks, ...tier }) => ({
+          ...tier, remainingSupply: tier.totalSupply, perksJson: (perks ?? []) as Prisma.InputJsonValue,
+        })) },
       },
       include: { ticketTiers: { orderBy: { price: 'asc' } }, organizer: true },
     });
@@ -211,6 +223,13 @@ export async function updateEvent(eventId: string, organizerId: string, input: P
   if (event.organizerId !== organizerId) throw Object.assign(new Error('Forbidden'), { statusCode: 403 });
   if (event.status === 'cancelled') throw Object.assign(new Error('Cannot edit cancelled event'), { statusCode: 400 });
 
+  if (input.settings && event.status === 'published') {
+    const previous = cooldownHours(event.settings);
+    if ('transferCooldownHours' in input.settings && input.settings.transferCooldownHours !== previous) {
+      throw Object.assign(new Error('The transfer cooldown is fixed at publication'), { statusCode: 409 });
+    }
+    if (previous) input.settings.transferCooldownHours = previous;
+  }
   return prisma.event.update({
     where: { id: eventId },
     data: {

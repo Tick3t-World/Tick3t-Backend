@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { test } from 'node:test';
 import prisma from '../src/lib/prisma';
-import { cancelListing, createListing, initiateOfferPayment, listMyMarketplaceOffers, makeOffer, rejectOffer } from '../src/services/marketplace.service';
+import { listMarketplace, getListing, cancelListing, createListing, initiateOfferPayment, listMyMarketplaceOffers, makeOffer, rejectOffer } from '../src/services/marketplace.service';
 import { beginSmileResaleCheckout, listSmileResaleCheckouts, refreshSmileResaleCheckout, respondToSmileResaleOffer } from '../src/services/smile-resale-checkout.service';
 import { smileSandboxReturnUrls } from '../src/services/smile-ticket-checkout.service';
 import { transferTicket } from '../src/services/ticket.service';
@@ -18,7 +18,7 @@ test('sandbox resale holds a single listing and rotates admission only after pay
   })));
   const event = await prisma.event.create({
     data: {
-      organizerId: seller.id, eventCode: suffix.slice(0, 6), title: 'Resale test',
+      organizerId: seller.id, eventCode: suffix.slice(0, 6), title: 'Resale test ' + suffix, category: 'sports',
       startsAt: new Date(Date.now() + 3600000), totalCapacity: 1, status: 'published',
     },
   });
@@ -49,6 +49,16 @@ test('sandbox resale holds a single listing and rotates admission only after pay
     },
   };
   try {
+    assert.equal((await getListing(listing.id)).sellerVerified, false);
+    await prisma.organizerProfile.update({ where: { id: seller.id }, data: { verificationStatus: 'verified' } });
+    const catalog = await listMarketplace({ category: 'sports', search: suffix });
+    assert.equal(catalog.listings.length, 1);
+    assert.equal(catalog.listings[0].sellerVerified, true);
+    assert.equal((await getListing(listing.id)).sellerVerified, true);
+    assert.equal((await listMarketplace({ category: 'music', search: suffix })).listings.length, 0);
+    await prisma.marketplaceListing.update({ where: { id: listing.id }, data: { expiresAt: new Date(Date.now() - 1000) } });
+    await assert.rejects(getListing(listing.id), { statusCode: 404 });
+    await prisma.marketplaceListing.update({ where: { id: listing.id }, data: { expiresAt: null } });
     await assert.rejects(beginSmileResaleCheckout(seller.id, input, gateway, urls), /no longer available/);
     await assert.rejects(beginSmileResaleCheckout(buyer.id, { ...input, priceMinor: 1000 }, gateway, urls), /no longer available/);
     const attempts = await Promise.all([
@@ -124,6 +134,10 @@ test('sandbox resale holds a single listing and rotates admission only after pay
     assert.notEqual(transferred.qrCodeSecret, suffix);
     assert.equal((await prisma.payment.findUniqueOrThrow({ where: { id: retry.paymentId } })).recipientAmount, null);
 
+    await prisma.ticket.update({ where: { id: ticket.id }, data: { createdAt: new Date(Date.now() - 7200000) } });
+    await prisma.event.update({ where: { id: event.id }, data: { settings: { transferCooldownHours: 1 } } });
+    await assert.rejects(createListing(other.id, { ticketId: ticket.id, askingPrice: 12.5 }), /unlock/);
+    await prisma.event.update({ where: { id: event.id }, data: { settings: {} } });
     const relisted = await createListing(other.id, { ticketId: ticket.id, askingPrice: 12.5 });
     const historical = (await listMyMarketplaceOffers(seller.id)).find(row => row.id === winning.id);
     assert.equal(historical?.direction, 'received');

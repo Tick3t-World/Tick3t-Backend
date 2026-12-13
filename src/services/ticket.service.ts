@@ -1,3 +1,5 @@
+import { latestAcquisition, assertTransferOpen, transferUnlock } from '../lib/transfer-window';
+import { onSale } from '../lib/sale-window';
 import { createHash, randomBytes } from 'crypto';
 import prisma from '../lib/prisma';
 import { generateQrSecret, signQrPayload, generateQrDataUrl } from '../lib/qrcode';
@@ -34,7 +36,8 @@ export async function getUserVault(userId: string, filters: {
       take: Math.min(limit, 100),
       orderBy: { createdAt: 'desc' },
       include: {
-        event: { select: { id: true, title: true, startsAt: true, locationCity: true, coverImageUrl: true, venueName: true } },
+        transfersFrom: latestAcquisition,
+        event: { select: { status: true, settings: true, id: true, title: true, startsAt: true, locationCity: true, coverImageUrl: true, venueName: true } },
         ticketTier: { select: { name: true, tierType: true, price: true, currency: true, perksJson: true } },
         listing: { select: { id: true, askingPrice: true, status: true } },
         owner: { include: { profile: { select: { displayName: true, avatarUrl: true } } } },
@@ -44,7 +47,7 @@ export async function getUserVault(userId: string, filters: {
   ]);
 
   return {
-    tickets: tickets.map(formatPurchasedTicket),
+    tickets: tickets.map(ticket => ({ ...formatPurchasedTicket(ticket), transferUnlockAt: transferUnlock(ticket) })),
     pagination: { page, limit, total, totalPages: Math.ceil(total / limit) },
     stats: await getVaultStats(userId),
   };
@@ -90,6 +93,9 @@ export async function getTicketQr(ticketId: string, userId: string) {
   if (ticket.ownerId !== userId) throw Object.assign(new Error('Forbidden'), { statusCode: 403 });
   if (ticket.status !== 'valid') throw Object.assign(new Error('Ticket is not valid'), { statusCode: 400 });
 
+  if (ticket.event.status !== 'published' || (ticket.event.endsAt && ticket.event.endsAt <= new Date())) {
+    throw Object.assign(new Error('Admission is unavailable for this event'), { statusCode: 409 });
+  }
   const payload = signQrPayload(ticket.qrCodeSecret);
   const dataUrl = await generateQrDataUrl(payload);
 
@@ -202,8 +208,9 @@ export async function enforceTicketAccountLimit(tx: Prisma.TransactionClient, ev
   const settings = event.settings as { purchaseLimitPerAccount?: number } | null;
   const limit = settings?.purchaseLimitPerAccount;
   if (typeof limit !== 'number' || !Number.isInteger(limit) || limit <= 0) return;
+  // A gift creates a replacement with the same purchaser. Count the current credential once.
   const [purchased, reserved] = await Promise.all([
-    tx.ticket.count({ where: { eventId: event.id, purchaserId: userId, status: { in: ['valid', 'used', 'transferred'] } } }),
+    tx.ticket.count({ where: { eventId: event.id, purchaserId: userId, status: { in: ['valid', 'used'] } } }),
     tx.smileTicketCheckout.aggregate({
       where: { eventId: event.id, releasedAt: null, payment: { userId, status: 'pending' } },
       _sum: { quantity: true },
@@ -220,7 +227,7 @@ export async function transferTicket(ticketId: string, fromUserId: string, toEma
   await prisma.$transaction(async tx => {
     // Serialize changes to the same admission credential with marketplace listing.
     await tx.$queryRaw`SELECT id FROM tickets WHERE id = ${ticketId} FOR UPDATE`;
-    const ticket = await tx.ticket.findUnique({ where: { id: ticketId }, include: { listing: true } });
+    const ticket = await tx.ticket.findUnique({ where: { id: ticketId }, include: { listing: true, transfersFrom: latestAcquisition, event: { select: { settings: true, status: true, startsAt: true } } } });
     if (!ticket) throw Object.assign(new Error('Ticket not found'), { statusCode: 404 });
     if (ticket.ownerId !== fromUserId) throw Object.assign(new Error('Forbidden'), { statusCode: 403 });
     if (ticket.status !== 'valid') throw Object.assign(new Error('Ticket cannot be transferred'), { statusCode: 400 });
@@ -228,6 +235,10 @@ export async function transferTicket(ticketId: string, fromUserId: string, toEma
       throw Object.assign(new Error('This ticket requires an on-chain transfer'), { statusCode: 409 });
     }
 
+    if (ticket.event.status !== 'published' || ticket.event.startsAt <= new Date()) {
+      throw Object.assign(new Error('This event no longer accepts transfers'), { statusCode: 409 });
+    }
+    assertTransferOpen(ticket);
     if (ticket.listing?.status === 'reserved' || ticket.listing?.status === 'active') {
       throw Object.assign(new Error('Cancel your marketplace listing before transferring'), { statusCode: 409 });
     }
@@ -296,12 +307,13 @@ export async function getTicketNftMetadata(ticketId: string) {
 export async function getTicketPurchaseStatus(eventId: string, userId: string) {
   const [event, purchasedQuantity] = await Promise.all([
     prisma.event.findFirst({ where: { id: eventId, status: 'published' }, include: { ticketTiers: true } }),
-    prisma.ticket.count({ where: { eventId, purchaserId: userId, status: { in: ['valid', 'used', 'transferred'] } } }),
+    prisma.ticket.count({ where: { eventId, purchaserId: userId, status: { in: ['valid', 'used'] } } }),
   ]);
   if (!event) throw Object.assign(new Error('Event not found'), { statusCode: 404 });
+  const now = new Date();
   return {
     purchasedQuantity,
-    available: event.ticketTiers.reduce((sum, tier) => sum + tier.remainingSupply, 0),
+    available: event.ticketTiers.filter(tier => onSale(tier, now)).reduce((sum, tier) => sum + tier.remainingSupply, 0),
   };
 }
 
