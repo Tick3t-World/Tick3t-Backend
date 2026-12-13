@@ -41,6 +41,9 @@ test('central event publishing, preferences, waitlist and free checkout share pe
     assert.equal(published.statusCode, 201, published.body);
     const event = published.json();
     eventId = event.id;
+    const counts = await app.inject({ url: '/events/upcoming-counts' });
+    assert.equal(counts.statusCode, 200, counts.body);
+    assert.ok(counts.json().events >= counts.json().organizers && counts.json().organizers >= 1, counts.body);
     const finishedDraft = await app.inject({ url: draftUrl, headers: organizerHeaders });
     assert.deepEqual(finishedDraft.json(), { draft: null });
     const [freeTier, paidTier] = event.tiers;
@@ -89,5 +92,31 @@ test('central event publishing, preferences, waitlist and free checkout share pe
     }
     await prisma.user.deleteMany({ where: { id: { in: [organizer.id, attendee.id] } } });
     await prisma.$disconnect();
+  }
+});
+
+test('organizer interest is private, reversible and independent of the application', async () => {
+  const app = await buildApp();
+  const user = await prisma.user.create({ data: { email: randomUUID() + '@example.test' } });
+  const headers = { authorization: 'Bearer ' + signAccessToken({ sub: user.id, email: user.email, role: 'user' }) };
+  const url = '/organizers/me/pro-interest';
+  const set = (interested: boolean) => app.inject({ method: 'PUT', url, headers, payload: { interested } });
+  const apply = (businessName: string) => app.inject({ method: 'POST', url: '/organizers/apply', headers, payload: { businessName } });
+  try {
+    assert.equal((await app.inject({ url })).statusCode, 401);
+    assert.deepEqual((await app.inject({ url, headers })).json(), { interested: false });
+    for (const response of await Promise.all([set(true), set(true)])) assert.equal(response.statusCode, 200);
+    assert.deepEqual((await app.inject({ url, headers })).json(), { interested: true });
+    assert.equal(await prisma.userRole.count({ where: { userId: user.id } }), 0);
+    assert.equal((await apply('   ')).statusCode, 400);
+    assert.equal((await apply('  Test Events  ')).statusCode, 202);
+    const profile = await prisma.organizerProfile.findUniqueOrThrow({ where: { id: user.id } });
+    assert.equal(profile.businessName, 'Test Events');
+    assert.equal(profile.verificationStatus, 'pending');
+    assert.equal((await set(false)).statusCode, 200);
+    assert.deepEqual((await app.inject({ url, headers })).json(), { interested: false });
+  } finally {
+    await app.close();
+    await prisma.user.delete({ where: { id: user.id } });
   }
 });

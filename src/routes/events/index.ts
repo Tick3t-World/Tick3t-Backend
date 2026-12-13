@@ -44,6 +44,11 @@ async function assertEventOwner(eventId: string, userId: string, role: string) {
 }
 
 export default async function eventRoutes(fastify: FastifyInstance) {
+  fastify.get('/upcoming-counts', async (_request, reply) => {
+    reply.header('Cache-Control', 'public, max-age=60');
+    return eventService.upcomingEventCounts();
+  });
+
   // GET /events — public
   fastify.get('/', { preHandler: optionalAuthenticate }, async (request) => {
     const filters = z.object({

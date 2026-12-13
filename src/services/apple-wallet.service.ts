@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { promisify } from 'node:util';
 import jwt from 'jsonwebtoken';
 import { config } from '../config';
-import prisma from '../lib/prisma';
+import { getEligibleTicket, serialNumber } from './wallet-ticket';
 import { signQrPayload } from '../lib/qrcode';
 
 const run = promisify(execFile);
@@ -43,27 +43,6 @@ function signingConfig() {
 
 export function appleWalletAvailable() {
   return signingConfig() !== null;
-}
-
-async function getEligibleTicket(ticketId: string, ownerId: string) {
-  const ticket = await prisma.ticket.findFirst({
-    where: {
-      id: ticketId, ownerId, status: 'valid', category: 'concert',
-      event: { status: 'published', OR: [{ endsAt: null }, { endsAt: { gt: new Date() } }] },
-      NOT: { listing: { is: { status: 'reserved' } } },
-    },
-    select: {
-      id: true, qrCodeSecret: true, seatInfo: true,
-      event: { select: { title: true, startsAt: true, endsAt: true, venueName: true, venueAddress: true, locationCity: true } },
-      ticketTier: { select: { name: true } },
-    },
-  });
-  if (!ticket) throw Object.assign(new Error('This ticket is unavailable for Apple Wallet'), { statusCode: 404 });
-  return ticket;
-}
-
-function serialNumber(ticket: Awaited<ReturnType<typeof getEligibleTicket>>) {
-  return createHash('sha256').update(ticket.qrCodeSecret).digest('hex');
 }
 
 export async function createAppleWalletLink(ticketId: string, ownerId: string) {

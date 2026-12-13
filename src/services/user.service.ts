@@ -105,5 +105,5 @@ export async function applyForOrganizer(userId: string, businessName: string) {
     }),
   ]);
 
-  return { message: 'Organizer application submitted. You will be notified once verified.' };
+  return { message: 'Organizer application submitted. Verification is pending.' };
 }

@@ -7,6 +7,15 @@ const genEventCode = customAlphabet('ABCDEFGHJKLMNPQRSTUVWXYZ23456789', 6);
 
 // ─── List Events (public) ─────────────────────────────────────────────────────
 
+export async function upcomingEventCounts() {
+  const upcoming = { status: 'published', startsAt: { gte: new Date() } } as const;
+  const [events, organizers] = await prisma.$transaction([
+    prisma.event.count({ where: upcoming }),
+    prisma.organizerProfile.count({ where: { events: { some: upcoming } } }),
+  ], { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
+  return { events, organizers };
+}
+
 export async function listEvents(filters: {
   category?: string;
   locationCity?: string;

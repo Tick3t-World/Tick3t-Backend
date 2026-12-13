@@ -28,9 +28,27 @@ export default async function organizerRoutes(fastify: FastifyInstance) {
     return disableOrganizerVoucher(request.user!.sub, id);
   });
 
+  fastify.get('/me/pro-interest', async (request, reply) => {
+    reply.header('Cache-Control', 'private, no-store');
+    const record = await prisma.organizerProInterest.findUnique({ where: { userId: request.user!.sub } });
+    return { interested: !!record };
+  });
+
+  fastify.put('/me/pro-interest', async (request, reply) => {
+    reply.header('Cache-Control', 'private, no-store');
+    const { interested } = z.object({ interested: z.boolean() }).strict().parse(request.body);
+    const userId = request.user!.sub;
+    if (interested) {
+      await prisma.organizerProInterest.createMany({ data: [{ userId }], skipDuplicates: true });
+    } else {
+      await prisma.organizerProInterest.deleteMany({ where: { userId } });
+    }
+    return { interested };
+  });
+
   // POST /organizers/apply
   fastify.post('/apply', async (request, reply) => {
-    const { businessName } = z.object({ businessName: z.string().min(2).max(120) }).parse(request.body);
+    const { businessName } = z.object({ businessName: z.string().trim().min(2).max(120) }).parse(request.body);
     const result = await userService.applyForOrganizer(request.user!.sub, businessName);
     return reply.status(202).send(result);
   });
@@ -43,7 +61,7 @@ export default async function organizerRoutes(fastify: FastifyInstance) {
   // PUT /organizers/me/profile
   fastify.put('/me/profile', { preHandler: requireRole('organizer', 'admin') }, async (request) => {
     const schema = z.object({
-      businessName: z.string().min(2).max(120).optional(),
+      businessName: z.string().trim().min(2).max(120).optional(),
       paynowMerchantId: z.string().optional(),
       contactEmail: z.string().email().optional(),
       contactPhone: z.string().optional(),

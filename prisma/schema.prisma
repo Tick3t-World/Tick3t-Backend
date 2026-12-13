@@ -180,7 +180,16 @@ enum NotificationType {
 
 // ─── Auth & Users ────────────────────────────────────────────────────────────
 
+model OrganizerProInterest {
+  userId    String   @id
+  createdAt DateTime @default(now())
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("organizer_pro_interest")
+}
+
 model User {
+  organizerProInterest OrganizerProInterest?
   id              String   @id @default(cuid())
   email           String   @unique
   passwordHash    String?
