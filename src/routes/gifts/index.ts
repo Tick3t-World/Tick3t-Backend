@@ -12,7 +12,7 @@ import {listPendingRetailRedemptions,declineRetailRedemption,getRetailRequestSta
 import {listGiftMerchants,quoteMultiStoreGift} from '../../services/multi-store-gift.service';
 import { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { previewCombinedCheckout } from '../../services/gift-checkout.service';
+import { completeCoveredCheckout, coveredCheckoutKey, getSandboxCoveredCheckout, previewCombinedCheckout } from '../../services/gift-checkout.service';
 import { previewVoucher } from '../../services/voucher.service';
 import { authenticate } from '../../middleware/authenticate';
 import { getGiftWallet, claimGiftCard, listUnclaimedGifts, recoverReceivedGift, prepareGiftQuote, getGiftCatalogue, getVoucherTicketTiers, previewGiftSpend, resendGiftNotification, rescheduleGiftDelivery } from '../../services/gift-card.service';
@@ -100,7 +100,19 @@ export default async function giftRoutes(app: FastifyInstance) {
   app.get('/catalogue', async () => ({
     ...await getGiftCatalogue(), restrictedPurchasesAvailable: sandboxConfig() !== null,
   }));
-  app.post('/checkout/preview', { config: { rateLimit: { max: 10, timeWindow: '1 minute' } } }, async request => previewCombinedCheckout(request.user!.sub, request.body));
+  app.post('/checkout/preview', { config: { rateLimit: { max: 10, timeWindow: '1 minute' } } }, async request => {
+    const quote = await previewCombinedCheckout(request.user!.sub, request.body);
+    const checkoutAvailable = sandboxConfig() !== null && quote.currency === 'USD' && quote.remainingDueMinor === 0;
+    return { ...quote, checkoutAvailable, previewOnly: !checkoutAvailable };
+  });
+  app.post('/checkout/redeem', { config: { rateLimit: { max: 8, timeWindow: '1 minute' } } }, async (request, reply) => {
+    if (!sandboxConfig()) return reply.code(503).send({ error: 'Sandbox redemption is unavailable' });
+    return completeCoveredCheckout(request.user!.sub, request.body, { sandbox: true });
+  });
+  app.get('/checkout/:key/status', { config: { rateLimit: { max: 20, timeWindow: '1 minute' } } }, async request => {
+    const { key } = z.object({ key: coveredCheckoutKey }).parse(request.params);
+    return { checkout: await getSandboxCoveredCheckout(request.user!.sub, key) };
+  });
   app.post('/spend/preview', { config: { rateLimit: { max: 10, timeWindow: '1 minute' } } }, async request => previewGiftSpend(request.user!.sub, request.body));
   app.post('/quote', async request => {
     const quote = await prepareGiftQuote(request.body);
