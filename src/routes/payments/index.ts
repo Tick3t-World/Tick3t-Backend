@@ -1,9 +1,10 @@
+import { coveredCheckoutKey, partialTicketAdjustments } from '../../services/gift-checkout.service';
 import { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { authenticate } from '../../middleware/authenticate';
 import { getSmilePaySandbox, isSmilePayReference } from '../../lib/smilepay';
 import { config } from '../../config';
-import { beginSmileTicketCheckout, getPendingSmileTicketCheckout, refreshSmileTicketCheckout, smileSandboxReturnUrls } from '../../services/smile-ticket-checkout.service';
+import { beginSmileTicketCheckout, getPendingSmileTicketCheckout, getSmileTicketCheckoutAttempt, refreshSmileTicketCheckout, smileSandboxReturnUrls } from '../../services/smile-ticket-checkout.service';
 import { beginSmileResaleCheckout, listSmileResaleCheckouts, refreshSmileResaleCheckout, respondToSmileResaleOffer } from '../../services/smile-resale-checkout.service';
 import { refreshSmileGiftCheckout } from '../../services/smile-gift-checkout.service';
 import * as paymentService from '../../services/payment.service';
@@ -26,6 +27,7 @@ export default async function paymentRoutes(fastify: FastifyInstance) {
     const input = z.object({
       eventId: idSchema, ticketTierId: idSchema, quantity: z.number().int().min(1).max(10),
       checkoutKey: z.string().regex(/^[a-zA-Z0-9_-]{16,128}$/),
+      adjustments: partialTicketAdjustments.optional(),
     }).strict().parse(request.body);
     const checkout = await beginSmileTicketCheckout(request.user!.sub, input, configured.gateway, configured.urls);
     return reply.status(201).send(checkout);
@@ -35,6 +37,12 @@ export default async function paymentRoutes(fastify: FastifyInstance) {
     reply.header('Cache-Control', 'private, no-store');
     const { eventId } = z.object({ eventId: idSchema }).parse(request.params);
     return { checkout: await getPendingSmileTicketCheckout(request.user!.sub, eventId) };
+  });
+
+  fastify.get('/smilepay/tickets/event/:eventId/attempt/:key', { preHandler: authenticate }, async (request, reply) => {
+    reply.header('Cache-Control', 'private, no-store');
+    const { eventId, key } = z.object({ eventId: idSchema, key: coveredCheckoutKey }).parse(request.params);
+    return { checkout: await getSmileTicketCheckoutAttempt(request.user!.sub, eventId, key) };
   });
 
   fastify.post('/smilepay/tickets/:id/check', {

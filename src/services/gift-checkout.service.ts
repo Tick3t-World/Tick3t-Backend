@@ -16,14 +16,17 @@ const selectionSchema = z.object({
 }).strict();
 
 export const coveredCheckoutKey = z.string().regex(/^[a-zA-Z0-9_-]{16,128}$/);
-const checkoutSchema = selectionSchema.extend({
-  requestKey: coveredCheckoutKey,
-  expected: z.object({
-    subtotalMinor: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
-    discountMinor: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
-    giftAppliedMinor: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
-  }).strict().optional(),
-}).refine(v => !!v.giftId || !!v.voucherCode);
+const expectedQuote = z.object({
+  subtotalMinor: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
+  discountMinor: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
+  giftAppliedMinor: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
+}).strict();
+export const partialTicketAdjustments = selectionSchema.pick({ giftId: true, voucherCode: true })
+  .extend({ expected: expectedQuote }).refine(value => !!value.giftId || !!value.voucherCode);
+export type PartialTicketAdjustments = z.infer<typeof partialTicketAdjustments>;
+
+const checkoutSchema = selectionSchema.extend({ requestKey: coveredCheckoutKey, expected: expectedQuote.optional() })
+  .refine(v => !!v.giftId || !!v.voucherCode);
 const previewSchema = selectionSchema.refine(v => !!v.giftId || !!v.voucherCode);
 const unavailable = () => Object.assign(new Error('Checkout unavailable or not fully covered'), { statusCode: 409 });
 const sandboxType = 'sandbox_covered_checkout';
@@ -143,4 +146,64 @@ export async function previewCombinedCheckout(userId: string, raw: unknown) {
     remainingDueMinor: subtotalMinor - discountMinor - giftAppliedMinor,
     projectedBalanceMinor: gift ? gift.projectedBalanceMinor + gift.appliedMinor - giftAppliedMinor : null,
     previewOnly: true, checkoutAvailable: false };
+}
+
+export async function pricePartialTicketOrder(
+  tx: Prisma.TransactionClient, userId: string, subtotalMinor: number, adjustments: PartialTicketAdjustments,
+) {
+  const { giftId, voucherCode, expected } = adjustments;
+  if (subtotalMinor !== expected.subtotalMinor) throw changedQuote();
+  const voucher = voucherCode ? await tx.promotionalVoucher.findUnique({
+    where: { codeHash: createHash('sha256').update(voucherCode).digest('hex') },
+  }) : null;
+  if (voucherCode && !voucher) throw unavailable();
+  const discountMinor = voucher ? calculateVoucherDiscount(subtotalMinor, voucher.fixedMinor, voucher.percentageBps) : 0;
+  const card = giftId ? await tx.giftCard.findFirst({
+    where: { id: giftId, ownerId: userId }, select: { balanceMinor: true },
+  }) : null;
+  const giftAppliedMinor = Math.min(card?.balanceMinor ?? 0, subtotalMinor - discountMinor);
+  const remainingDueMinor = subtotalMinor - discountMinor - giftAppliedMinor;
+  if (expected.discountMinor !== discountMinor || expected.giftAppliedMinor !== giftAppliedMinor ||
+      (giftId && giftAppliedMinor <= 0) || (voucherCode && discountMinor <= 0) ||
+      remainingDueMinor <= 0 || remainingDueMinor === subtotalMinor) throw changedQuote();
+  return { subtotalMinor, discountMinor, giftAppliedMinor, remainingDueMinor, voucherId: voucher?.id, giftId };
+}
+
+function changedQuote() {
+  return Object.assign(new Error('The checkout total changed. Review the updated quote before paying.'), { statusCode: 409 });
+}
+
+export async function reservePartialTicketSavings(
+  tx: Prisma.TransactionClient,
+  payment: { id: string; userId: string; currency: string },
+  event: { id: string; organizerId: string },
+  quote: Awaited<ReturnType<typeof pricePartialTicketOrder>>,
+) {
+  const common = { userId: payment.userId, paymentId: payment.id, eventId: event.id, organizerId: event.organizerId, currency: payment.currency };
+  if (quote.voucherId) await consumeVoucherInTransaction(tx, {
+    ...common, voucherId: quote.voucherId, subtotalMinor: quote.subtotalMinor, expectedDiscountMinor: quote.discountMinor,
+  });
+  if (quote.giftId) await debitGiftInTransaction(tx, {
+    ...common, giftId: quote.giftId, amountMinor: quote.giftAppliedMinor,
+  });
+}
+
+// The parent transaction locks the order's event and handles only a pending payment.
+export async function releasePartialTicketSavings(tx: Prisma.TransactionClient, paymentId: string) {
+  const voucher = await tx.voucherRedemption.findUnique({ where: { paymentId } });
+  if (voucher) {
+    await tx.promotionalVoucher.update({ where: { id: voucher.voucherId }, data: { uses: { decrement: 1 } } });
+    await tx.voucherRedemption.delete({ where: { paymentId } });
+  }
+  const debit = await tx.giftCardEntry.findUnique({ where: { operationKey: 'spend:' + paymentId } });
+  if (debit) {
+    const restoredMinor = -debit.deltaMinor;
+    await tx.giftCard.update({
+      where: { id: debit.giftCardId },
+      data: {
+        balanceMinor: { increment: restoredMinor },
+        entries: { create: { operationKey: 'release:' + paymentId, deltaMinor: restoredMinor, kind: 'release' } },
+      },
+    });
+  }
 }

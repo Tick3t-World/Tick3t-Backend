@@ -102,7 +102,8 @@ export default async function giftRoutes(app: FastifyInstance) {
   }));
   app.post('/checkout/preview', { config: { rateLimit: { max: 10, timeWindow: '1 minute' } } }, async request => {
     const quote = await previewCombinedCheckout(request.user!.sub, request.body);
-    const checkoutAvailable = sandboxConfig() !== null && quote.currency === 'USD' && quote.remainingDueMinor === 0;
+    const checkoutAvailable = sandboxConfig() !== null && quote.currency === 'USD' &&
+      quote.subtotalMinor <= 9_999_999_999 && (quote.discountMinor > 0 || quote.giftAppliedMinor > 0);
     return { ...quote, checkoutAvailable, previewOnly: !checkoutAvailable };
   });
   app.post('/checkout/redeem', { config: { rateLimit: { max: 8, timeWindow: '1 minute' } } }, async (request, reply) => {
