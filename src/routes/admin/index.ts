@@ -112,6 +112,21 @@ export default async function adminRoutes(fastify: FastifyInstance) {
     return adminService.verifyOrganizer(id, status, request.user!.sub);
   });
 
+  fastify.put('/events/:id/featured', async (request, reply) => {
+    const { id } = z.object({ id: z.string().min(1).max(128) }).parse(request.params);
+    const { featured } = z.object({ featured: z.boolean() }).strict().parse(request.body);
+    const prisma = (await import('../../lib/prisma')).default;
+    const role = await prisma.userRole.findUnique({ where: { userId: request.user!.sub } });
+    if (role?.role !== 'admin') return reply.code(403).send({ error: 'Administrator required' });
+    const result = await prisma.event.updateMany({
+      where: featured ? { id, status: 'published', startsAt: { gt: new Date() } } : { id },
+      data: { featured },
+    });
+    if (!result.count) return reply.code(404).send({ error: 'Event unavailable for this action' });
+    request.log.info({ actorId: request.user!.sub, eventId: id, featured }, 'Updated featured event');
+    return { id, featured };
+  });
+
   // GET /admin/events — all events
   fastify.get('/events', async (request) => {
     const { page, limit, status } = z.object({

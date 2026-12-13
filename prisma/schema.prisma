@@ -325,6 +325,7 @@ model PasswordResetToken {
 // ─── Events ──────────────────────────────────────────────────────────────────
 
 model Event {
+  featured       Boolean       @default(false)
   id             String        @id @default(cuid())
   organizerId    String
   title          String

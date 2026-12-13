@@ -41,6 +41,23 @@ test('central event publishing, preferences, waitlist and free checkout share pe
     assert.equal(published.statusCode, 201, published.body);
     const event = published.json();
     eventId = event.id;
+    assert.equal(event.featured, false);
+    const setFeatured = (headers: typeof organizerHeaders, featured: boolean) => app.inject({
+      method: 'PUT', url: '/admin/events/' + event.id + '/featured', headers, payload: { featured },
+    });
+    assert.equal((await setFeatured(organizerHeaders, true)).statusCode, 403);
+    const admin = await prisma.user.create({ data: { email: randomUUID() + '@example.test', role: { create: { role: 'admin' } } } });
+    try {
+      const headers = { authorization: 'Bearer ' + signAccessToken({ sub: admin.id, email: admin.email, role: 'admin' }) };
+      assert.equal((await setFeatured(headers, true)).statusCode, 200);
+      const listing = await app.inject({ url: '/events?search=' + suffix });
+      assert.equal(listing.json().events[0].featured, true);
+      assert.equal((await setFeatured(headers, false)).statusCode, 200);
+      await prisma.userRole.update({ where: { userId: admin.id }, data: { role: 'user' } });
+      assert.equal((await setFeatured(headers, true)).statusCode, 403);
+    } finally {
+      await prisma.user.delete({ where: { id: admin.id } });
+    }
     const counts = await app.inject({ url: '/events/upcoming-counts' });
     assert.equal(counts.statusCode, 200, counts.body);
     assert.ok(counts.json().events >= counts.json().organizers && counts.json().organizers >= 1, counts.body);
