@@ -172,6 +172,9 @@ export function formatPurchasedTicket(t: any) {
     eventDate: startsAt ? formatDate(startsAt) : null,
     eventTime: startsAt ? formatTime(startsAt) : null,
     eventLocation: event.venueName ?? event.locationCity ?? null,
+    organizerName: event.organizer?.businessName ?? null,
+    ticketArtworkPath: event.ticketDesign && event.status === 'published'
+      ? '/events/' + encodeURIComponent(t.eventId) + '/ticket-artwork.png' : null,
     eventImage: event.coverImageUrl ?? null,
 
     // Tier info

@@ -1,3 +1,4 @@
+import { crc32, deflateSync } from 'node:zlib';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { test } from 'node:test';
@@ -37,9 +38,35 @@ test('central event publishing, preferences, waitlist and free checkout share pe
     assert.deepEqual(ownDraft.json(), { draft });
     assert.equal((await app.inject({ url: draftUrl, headers: attendeeHeaders })).statusCode, 403);
 
+    const chunk = (type: string, data: Buffer) => {
+      const bytes = Buffer.alloc(data.length + 12);
+      bytes.writeUInt32BE(data.length);
+      bytes.write(type, 4);
+      data.copy(bytes, 8);
+      bytes.writeUInt32BE(crc32(bytes.subarray(4, -4)), bytes.length - 4);
+      return bytes;
+    };
+    const png = Buffer.concat([
+      Buffer.from('89504e470d0a1a0a', 'hex'),
+      chunk('IHDR', Buffer.from('00000460000001e00806000000', 'hex')),
+      chunk('IDAT', deflateSync(Buffer.alloc(480 * (1120 * 4 + 1)))),
+      chunk('IEND', Buffer.alloc(0)),
+    ]);
+    const design = { templateId: 'concert', layers: [{ type: 'text', content: 'Opening night' }] };
+    const invalid = await app.inject({
+      method: 'POST', url: '/events/publish', headers: organizerHeaders,
+      payload: {
+        title: 'Invalid design', startsAt: new Date(Date.now() + 3600000).toISOString(),
+        totalCapacity: 1, tiers: [{ name: 'Free', price: 0, totalSupply: 1 }],
+        ticketDesign: { design, artwork: 'data:image/png;base64,' + png.subarray(0, -1).toString('base64') },
+      },
+    });
+    assert.equal(invalid.statusCode, 400);
+    assert.deepEqual((await app.inject({ url: draftUrl, headers: organizerHeaders })).json(), { draft });
     const published = await app.inject({
       method: 'POST', url: '/events/publish', headers: organizerHeaders,
       payload: {
+        ticketDesign: { design, artwork: 'data:image/png;base64,' + png.toString('base64') },
         title: `Concert ${suffix}`, startsAt: new Date(Date.now() + 3_600_000).toISOString(),
         totalCapacity: 3, settings: { purchaseLimitPerAccount: 1 },
         tiers: [{ name: 'Free', price: 0, totalSupply: 2 }, { name: 'Paid', price: 10, totalSupply: 1 }],
@@ -101,6 +128,17 @@ test('central event publishing, preferences, waitlist and free checkout share pe
     assert.equal((await claim(freeTier.id, randomUUID())).statusCode, 409);
     assert.equal((await claim(paidTier.id, randomUUID())).statusCode, 409);
     const [ticketId] = claims[0].json().tickets;
+    const vault = await app.inject({ url: '/tickets/vault', headers: attendeeHeaders });
+    const ticket = vault.json().tickets.find((item: any) => item.id === ticketId);
+    assert.equal(ticket.organizerName, 'Test venue');
+    assert.equal(ticket.ticketArtworkPath, '/events/' + event.id + '/ticket-artwork.png');
+    assert.ok(!vault.body.includes('Opening night') && !published.body.includes('Opening night'));
+    const art = await app.inject({ url: ticket.ticketArtworkPath });
+    assert.equal(art.headers['content-type'], 'image/png');
+    assert.deepEqual(art.rawPayload, png);
+    const url = '/organizers/me/events/' + event.id + '/ticket-design';
+    assert.deepEqual((await app.inject({ url, headers: organizerHeaders })).json(), { design });
+    assert.equal((await app.inject({ url, headers: attendeeHeaders })).statusCode, 403);
     const metadata = await app.inject({ url: `/ton/metadata/${ticketId}` });
     assert.equal(metadata.statusCode, 200, metadata.body);
     assert.equal('image' in metadata.json(), false);
@@ -188,5 +226,31 @@ test('publishing validates tier pricing and expires early inventory consistently
     await app.close();
     await prisma.event.deleteMany({ where: { organizerId: owner.id } });
     await prisma.user.delete({ where: { id: owner.id } });
+  }
+});
+
+test('personal pending payouts exclude settled, failed, foreign currency and other accounts', async () => {
+  const users = await Promise.all([0, 1].map(() => prisma.user.create({ data: { email: randomUUID() + '@example.test' } })));
+  const [user, other] = users;
+  const app = await buildApp();
+  const headers = { authorization: 'Bearer ' + signAccessToken({ sub: user.id, email: user.email, role: 'user' }) };
+  try {
+    const base = { recipientId: user.id, recipientType: 'seller', method: 'bank_transfer' } as const;
+    await prisma.payout.createMany({ data: [
+      { ...base, status: 'pending', amount: 1.10 },
+      { ...base, status: 'processing', amount: 2.20 },
+      { ...base, status: 'completed', amount: 3.30 },
+      { ...base, status: 'failed', amount: 4 },
+      { ...base, status: 'pending', amount: 5, currency: 'EUR' },
+      { ...base, status: 'pending', amount: 6, recipientId: other.id },
+    ] });
+    const result = await app.inject({ url: '/account/balance', headers });
+    assert.equal(result.statusCode, 200);
+    assert.deepEqual(result.json(), { earned: 0, pending: 3.3, reserved: 6.6, available: 0, currency: 'USD' });
+  } finally {
+    const ids = users.map(u => u.id);
+    await prisma.payout.deleteMany({ where: { recipientId: { in: ids } } });
+    await prisma.user.deleteMany({ where: { id: { in: ids } } });
+    await app.close();
   }
 });

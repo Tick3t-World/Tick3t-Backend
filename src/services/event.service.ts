@@ -160,6 +160,7 @@ function eventCreateData(organizerId: string, input: Parameters<typeof createEve
 }
 
 export async function createPublishedEvent(organizerId: string, input: Parameters<typeof createEvent>[1] & {
+  ticketDesign?: { design: Record<string, unknown>; artwork: Buffer };
   tiers: Array<{ name: string; description?: string; price: number; currency: string; totalSupply: number;
     tierType?: TicketTierType; saleStartsAt?: string; saleEndsAt?: string; perks?: unknown[] }>;
 }) {
@@ -182,6 +183,10 @@ export async function createPublishedEvent(organizerId: string, input: Parameter
       data: {
         ...eventCreateData(organizerId, input),
         status: 'published',
+        ticketDesign: input.ticketDesign ? { create: {
+          design: input.ticketDesign.design as Prisma.InputJsonObject,
+          artwork: input.ticketDesign.artwork,
+        } } : undefined,
         ticketTiers: { create: input.tiers.map(({ perks, ...tier }) => ({
           ...tier, remainingSupply: tier.totalSupply, perksJson: (perks ?? []) as Prisma.InputJsonValue,
         })) },

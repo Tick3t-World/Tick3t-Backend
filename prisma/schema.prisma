@@ -324,7 +324,17 @@ model PasswordResetToken {
 
 // ─── Events ──────────────────────────────────────────────────────────────────
 
+model EventTicketDesign {
+  eventId String @id
+  event   Event  @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  artwork Bytes
+  design  Json
+
+  @@map("event_ticket_designs")
+}
+
 model Event {
+  ticketDesign   EventTicketDesign?
   featured       Boolean       @default(false)
   id             String        @id @default(cuid())
   organizerId    String

@@ -37,7 +37,10 @@ export async function getUserVault(userId: string, filters: {
       orderBy: { createdAt: 'desc' },
       include: {
         transfersFrom: latestAcquisition,
-        event: { select: { status: true, settings: true, id: true, title: true, startsAt: true, locationCity: true, coverImageUrl: true, venueName: true } },
+        event: { select: {
+          organizer: { select: { businessName: true } },
+          ticketDesign: { select: { eventId: true } },
+          status: true, settings: true, id: true, title: true, startsAt: true, locationCity: true, coverImageUrl: true, venueName: true } },
         ticketTier: { select: { name: true, tierType: true, price: true, currency: true, perksJson: true } },
         listing: { select: { id: true, askingPrice: true, status: true } },
         owner: { include: { profile: { select: { displayName: true, avatarUrl: true } } } },

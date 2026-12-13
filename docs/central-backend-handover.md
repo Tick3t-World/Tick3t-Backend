@@ -9,8 +9,8 @@ Updated 13 December 2026. The code is in three draft PRs. Production cutover and
 | Repository | Review | Checkpoint |
 | --- | --- | --- |
 | Tick3t-Backend | [#9](https://github.com/Tick3t-World/Tick3t-Backend/pull/9) | TON changes are in [ce750da](https://github.com/Tick3t-World/Tick3t-Backend/commit/ce750da3558733e4eafc81173e39fd73917ebb44). The wallet and organiser code landed in [407fd89](https://github.com/Tick3t-World/Tick3t-Backend/commit/407fd89fc78f126184d86bd22fdaad04c653aa3e). |
-| tick3t-website | [#11](https://github.com/Tick3t-World/tick3t-website/pull/11) | [7abe0d1](https://github.com/Tick3t-World/tick3t-website/commit/7abe0d187a4f69c04cc02511891dab1aebcaf262) |
-| Tick3t-App | [#5](https://github.com/Tick3t-World/Tick3t-App/pull/5) | [cc973c3](https://github.com/Tick3t-World/Tick3t-App/commit/cc973c3a9eabd803e9e19ab588304f9a6e3d17d5) |
+| tick3t-website | [#11](https://github.com/Tick3t-World/tick3t-website/pull/11) | [bcc5ed9](https://github.com/Tick3t-World/tick3t-website/commit/bcc5ed937a63044c64bd5f16a001d7ce58cffc9a) |
+| Tick3t-App | [#5](https://github.com/Tick3t-World/Tick3t-App/pull/5) | [74ae5b4](https://github.com/Tick3t-World/Tick3t-App/commit/74ae5b401d73df2b54357ffdd7135f94e6d5eb94) |
 
 All three use `codex/central-backend-cutover` based on `codex/integration-readiness`. Check the base PRs and intervening changes before merging. Fetch current GitHub heads even if local clones exist. Compare Git trees if commit metadata differs. Preserve concurrent work and push fast-forward updates only. The user authorised continuing review work. No production deployment, real payments or transfers were performed in this checkpoint.
 
@@ -32,11 +32,19 @@ All three use `codex/central-backend-cutover` based on `codex/integration-readin
 - Transfer cooldown is fixed when published. It runs from issue or the last completed acquisition and applies to listing and gifting. The Vault returns transferUnlockAt. The purchaser count ignores replaced credentials. Legacy resale fulfillment rotates the QR secret.
 - Organiser-only POST /organizers/me/event-artwork uses the existing Cloudinary settings. The new wizard sends multipart PNG, JPEG or WebP up to 2 MB and waits for a hosted URL. Access control and invalid input were tested. No live upload was performed.
 
+## Ticket design and Vault balance checkpoint
+
+- Apply migration `20261213060000_event_ticket_design` before deploying the backend. All 43 migrations applied on a fresh PostgreSQL database. The application uses Node 22 or later for PNG checksum validation.
+- POST /events/publish stores one 1120 × 480 static PNG and the editor settings per designed event inside the publication transaction. GET /organizers/me/events/:id/ticket-design restricts settings to the publishing account. GET /events/:id/ticket-artwork.png returns only the public artwork of published events. Never embed buyer data or credentials in it.
+- The web review screen captures the template and layers without the editor grid. The web and mobile Vault show artwork independently of live admission codes. Earlier events remain usable without art. Animations are static on issued tickets. Changes to dates or venues after publication do not regenerate the image. Check the event update flow before release.
+- Local Chromium rendered 17 templates and four custom layouts with a text layer. All 21 outputs passed backend PNG validation and filled the canvas. Integration coverage includes malformed image rejection with draft retention, owner access, buyer Vault, independent QR authorization and organiser attribution. Test live hosted backgrounds and real devices separately.
+- Mobile Vault reads earned, pending and available amounts from GET /account/balance. Pending includes USD payouts in pending or processing status. Completed payouts remain reserved but do not count toward pending. Failed reads allow retry. POST /account/payouts submits a request only. No money was moved.
+
 ## Next work in order
 
-- [ ] Start with the ticket designer. The event cover now uses the organiser artwork route. Verify Cloudinary success on staging and check legacy inline images and abandoned uploads. Persist and render the remaining template, custom layer and text settings on issued tickets across web and mobile. Test that artwork never replaces admission credentials.
+- [ ] Exercise expiry while a client remains open and reconcile reserved and expired listings with Vault. Check withdrawal requests for duplicate submissions, stale balances and account isolation. Check paid event publication through older API clients separately from the web guard.
+- [ ] Verify Cloudinary success on staging, legacy inline images, abandoned uploads, edited event dates and ticket artwork over the real web proxy. Keep buyer QR and event details authoritative. Test mobile retry and background resume.
 - [ ] Implement outstanding organiser capabilities before exposing controls again. Old drafts may contain batch generation, incremental releases, biometric or geographic checks, multisig, Merkle proofs, royalty rates, rewards or VIP early access. The prior UI did not enforce them. Only on-demand issuance, account limits, transfer cooldowns and configured admission checks are offered here. Confirm royalty and payout rules before real settlement.
-- [ ] Exercise expiry while a client remains open and reconcile reserved and expired listings with Vault. Check personal balances and withdrawal paths for hardcoded outcomes, especially mobile. Check paid event publication through older API clients separately from the web guard.
 - [ ] Trace every reachable web and mobile screen against the backend, including empty, offline, signed-out and failed-request states. Record route, endpoint and evidence. Inspect static numbers, fallback images, local feature state, seed scripts and build outputs. A keyword scan alone cannot certify production. Keep username work out of scope.
 - [ ] Check the complete stack against current integration branches. Test fresh and existing databases separately. Review migration history before release because railway.toml still runs prisma db push. Use a dedicated staging database with no demo seed. Verify the web proxy and mobile API target before any test write. Web vercel.json targets api.tick3t.club and mobile defaults there unless EXPO_PUBLIC_API_URL is overridden.
 - [ ] Verify Apple installation on iPhone with a real Pass Type ID, signing certificate, matching private key, WWDR chain and HTTPS API_BASE_URL. Test Google with issuer access, a service account, HTTPS FRONTEND_URL and GOOGLE_WALLET_ENABLED. See .env.example for names. Confirm provider approval, button assets, save, duplicate save, transfer, cancellation, used tickets and offline Vouch reconciliation. Keep keys in environment secrets only.
@@ -46,9 +54,9 @@ All three use `codex/central-backend-cutover` based on `codex/integration-readin
 
 ## Reproduce the checkpoint
 
-Use Node 22, installed workspace dependencies and disposable PostgreSQL. Set NODE_ENV=test, SESSION_SECRET to a test-only value and DATABASE_URL to the isolated database. Never run integration tests against production.
+This checkpoint ran locally with Node 24. Use Node 22 or later, installed workspace dependencies and disposable PostgreSQL. Set NODE_ENV=test, SESSION_SECRET to a test-only value and DATABASE_URL to the isolated database. Never run integration tests against production.
 
-- Backend root ran `npm run db:generate`, `npm run db:migrate`, `npm run typecheck`, `npm run build` and `node --import tsx --test --test-force-exit tests/*.test.ts`. All 48 tests passed on a fresh database. Apple used fixture certificates. Google used local RSA signing and a test transport. No provider or on-chain transaction was attempted.
+- Backend root ran `npm run db:generate`, `npm run db:migrate`, `npm run typecheck`, `npm run build` and `node --import tsx --test --test-force-exit tests/*.test.ts`. All 49 tests passed on a fresh database. Apple used fixture certificates. Google used local RSA signing and a test transport. No provider or on-chain transaction was attempted.
 - Web root ran `node_modules/.bin/tsc -p artifacts/tick3rt/tsconfig.json --noEmit`. In `artifacts/tick3rt` run `node_modules/.bin/vite build --config vite.config.ts`. Both passed with a bundle size warning. Three pricing tests passed with `node --test src/lib/eventPricing.test.mjs` from artifacts/tick3rt. Check GitHub separately since the draft had no web workflow run.
 - Mobile root ran `node_modules/.bin/tsc -p artifacts/tick3t/tsconfig.json --noEmit`. In `artifacts/tick3t` run `node --test context/*.test.mjs` and `CI=1 node_modules/.bin/expo export --platform android --output-dir /tmp/tick3t-android`. Thirteen tests passed. The latest export used --platform all and produced Android, iOS and web bundles.
 

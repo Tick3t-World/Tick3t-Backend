@@ -48,6 +48,7 @@ export function calculateFeeBreakdown(grossAmount: number): {
 export async function getBalance(userId: string): Promise<{
   earned: number;
   reserved: number;
+  pending: number;
   available: number;
   currency: string;
 }> {
@@ -58,7 +59,8 @@ export async function getBalance(userId: string): Promise<{
       _sum: { recipientAmount: true },
     }),
     // Reserved: sum of payout amounts in-flight or already paid out
-    prisma.payout.aggregate({
+    prisma.payout.groupBy({
+      by: ['status'],
       where: {
         recipientId: userId,
         currency: 'USD',
@@ -69,10 +71,12 @@ export async function getBalance(userId: string): Promise<{
   ]);
 
   const earned = Number(earnedAgg._sum.recipientAmount ?? 0);
-  const reserved = Number(reservedAgg._sum.amount ?? 0);
+  const cents = (row: typeof reservedAgg[number]) => Math.round(Number(row._sum.amount ?? 0) * 100);
+  const reserved = reservedAgg.reduce((total, row) => total + cents(row), 0) / 100;
+  const pending = reservedAgg.reduce((total, row) => total + (row.status === 'completed' ? 0 : cents(row)), 0) / 100;
   const available = Math.max(0, Math.round((earned - reserved) * 100) / 100);
 
-  return { earned, reserved, available, currency: 'USD' };
+  return { earned, reserved, pending, available, currency: 'USD' };
 }
 
 // ─── Payout history ───────────────────────────────────────────────────────────

@@ -14,6 +14,16 @@ import { createOrganizerVoucher, listOrganizerVouchers, disableOrganizerVoucher 
 export default async function organizerRoutes(fastify: FastifyInstance) {
   fastify.addHook('preHandler', authenticate);
 
+  fastify.get('/me/events/:id/ticket-design', { preHandler: requireRole('organizer', 'admin') }, async (request, reply) => {
+    const { id } = request.params as { id: string };
+    const result = await prisma.eventTicketDesign.findFirst({
+      where: { eventId: id, event: { organizerId: request.user!.sub } }, select: { design: true },
+    });
+    reply.header('Cache-Control', 'no-store');
+    if (!result) return reply.code(404).send({ error: 'Design unavailable' });
+    return result;
+  });
+
   fastify.post('/me/event-artwork', {
     preHandler: requireRole('organizer', 'admin'), config: { rateLimit: { max: 10, timeWindow: '1 hour' } },
   }, async (request, reply) => {

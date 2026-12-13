@@ -1,3 +1,5 @@
+import prisma from '../../lib/prisma';
+import { ticketDesignSchema } from '../../lib/ticket-artwork';
 import { onSale } from '../../lib/sale-window';
 import { FastifyInstance } from 'fastify';
 import { z } from 'zod';
@@ -82,8 +84,18 @@ export default async function eventRoutes(fastify: FastifyInstance) {
     return reply.status(201).send(event);
   });
 
-  fastify.post('/publish', { preHandler: [authenticate, requireRole('organizer', 'admin')] }, async (request, reply) => {
-    const input = createEventSchema.extend({ tiers: z.array(tierSchema.extend({
+  fastify.get('/:id/ticket-artwork.png', async (request, reply) => {
+    const { id } = request.params as { id: string };
+    const art = await prisma.eventTicketDesign.findFirst({
+      where: { eventId: id, event: { status: 'published' } }, select: { artwork: true },
+    });
+    if (!art) return reply.code(404).send({ error: 'Artwork unavailable' });
+    return reply.type('image/png').header('X-Content-Type-Options', 'nosniff')
+      .header('Cache-Control', 'public, max-age=300').send(Buffer.from(art.artwork));
+  });
+
+  fastify.post('/publish', { bodyLimit: 3 * 1024 * 1024, preHandler: [authenticate, requireRole('organizer', 'admin')] }, async (request, reply) => {
+    const input = createEventSchema.extend({ ticketDesign: ticketDesignSchema.optional(), tiers: z.array(tierSchema.extend({
       currency: z.literal('USD').default('USD'),
       price: z.number().nonnegative().max(99999999.99).multipleOf(0.01),
     })).min(1).max(50) }).parse(request.body);
