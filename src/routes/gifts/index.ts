@@ -77,9 +77,10 @@ export default async function giftRoutes(app: FastifyInstance) {
     const sandbox = sandboxConfig();
     if (!sandbox && !giftTestEnabled()) return reply.code(503).send({ error: 'Gift funding unavailable' });
     const input = z.object({
-      kind: z.enum(['multi_store', 'branded', 'paid_voucher']),
+      kind: z.enum(['multi_store', 'branded', 'paid_voucher', 'tick3t']),
       key: z.string().min(16).max(128), purchase: z.unknown(),
     }).strict().parse(request.body);
+    if (!sandbox && input.kind === 'tick3t') return reply.code(503).send({ error: 'Gift funding unavailable' });
     if (sandbox) return beginSmileGiftCheckout(request.user!.sub, { ...input, purchase: input.purchase }, sandbox.gateway, sandbox.urls);
     const record = await prepareGiftCheckoutRecord(request.user!.sub, input.purchase, input.key, input.kind);
     return { paymentId: record.paymentId, amountMinor: record.amountMinor, currency: record.currency, reused: record.reused, checkoutAvailable: false };
@@ -96,10 +97,16 @@ export default async function giftRoutes(app: FastifyInstance) {
   app.post('/multi-store/quote',{config:{rateLimit:{max:10,timeWindow:'1 minute'}}},async request=>quoteMultiStoreGift(request.body));
   app.post('/vouchers/preview', { config: { rateLimit: { max: 10, timeWindow: '1 minute' } } }, async request => previewVoucher(request.user!.sub, request.body));
   app.get('/catalogue/:eventId/tiers', async request => getVoucherTicketTiers(z.object({ eventId: z.string().min(1).max(128) }).parse(request.params).eventId));
-  app.get('/catalogue', async () => getGiftCatalogue());
+  app.get('/catalogue', async () => ({
+    ...await getGiftCatalogue(), restrictedPurchasesAvailable: sandboxConfig() !== null,
+  }));
   app.post('/checkout/preview', { config: { rateLimit: { max: 10, timeWindow: '1 minute' } } }, async request => previewCombinedCheckout(request.user!.sub, request.body));
   app.post('/spend/preview', { config: { rateLimit: { max: 10, timeWindow: '1 minute' } } }, async request => previewGiftSpend(request.user!.sub, request.body));
-  app.post('/quote', async request => prepareGiftQuote(request.body));
+  app.post('/quote', async request => {
+    const quote = await prepareGiftQuote(request.body);
+    if (!sandboxConfig()) return quote;
+    return { ...quote, paymentAvailable: true, finalChargeMinor: quote.giftValueMinor, scheduledDeliveryAvailable: true };
+  });
   app.post('/notify', { config: { rateLimit: { max: 3, timeWindow: '1 hour' } } }, async request => {
     const { giftId } = z.object({ giftId: z.string().min(1).max(128) }).strict().parse(request.body);
     return resendGiftNotification(request.user!.sub, giftId);

@@ -4,9 +4,16 @@ import {randomBytes,createHash} from 'node:crypto';
 import {Prisma} from '@prisma/client';
 import prisma from '../lib/prisma';
 import {prepareMultiStoreFunding} from './multi-store-gift.service';
+import {prepareTick3tGiftFunding} from './gift-card.service';
 import {getSmilePaySandbox} from '../lib/smilepay';
 
-export type GiftCheckoutKind = 'multi_store' | 'branded' | 'paid_voucher';
+const prepareGiftFunding = {
+  multi_store: prepareMultiStoreFunding,
+  branded: prepareBrandedGiftFunding,
+  paid_voucher: preparePaidRetailVoucher,
+  tick3t: prepareTick3tGiftFunding,
+};
+export type GiftCheckoutKind = keyof typeof prepareGiftFunding;
 
 export async function prepareGiftCheckoutRecord(userId: string, raw: unknown, key: string, kind: GiftCheckoutKind = 'multi_store') {
   if (process.env.NODE_ENV !== 'test' || process.env.GIFT_FUNDING_TEST_ENABLED !== 'true' || process.env.GIFT_PAYNOW_TEST_CURRENCY !== 'USD') {
@@ -19,8 +26,7 @@ export async function prepareGiftCheckoutForGateway(
   userId: string, raw: unknown, key: string, kind: GiftCheckoutKind, paymentMethod: 'paynow_zw' | 'smilepay_zw',
 ) {
   if (!/^[a-zA-Z0-9_-]{16,128}$/.test(key)) throw Object.assign(new Error('Invalid checkout key'), { statusCode: 400 });
-  const prepare = kind === 'paid_voucher' ? preparePaidRetailVoucher : kind === 'branded' ? prepareBrandedGiftFunding : prepareMultiStoreFunding;
-  const prepared = await prepare(userId, raw);
+  const prepared = await prepareGiftFunding[kind](userId, raw);
   const fingerprint = createHash('sha256').update(JSON.stringify({ kind, prepared })).digest('hex');
 
   const recover = async () => {

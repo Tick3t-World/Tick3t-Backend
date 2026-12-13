@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import prisma from '../src/lib/prisma';
 import type { SmilePayGateway } from '../src/lib/smilepay';
 import { registerMerchant, createMerchantBranch } from '../src/services/merchant.service';
+import { listUnclaimedGifts, recoverReceivedGift } from '../src/services/gift-card.service';
 import { beginSmileGiftCheckout, refreshSmileGiftCheckout } from '../src/services/smile-gift-checkout.service';
 import { smileSandboxReturnUrls } from '../src/services/smile-ticket-checkout.service';
 
@@ -11,6 +12,11 @@ test('Smile&Pay sandbox issues gifts and vouchers once after exact payment confi
   const [owner, buyer] = await Promise.all(['owner', 'buyer'].map(name => prisma.user.create({
     data: { email: `${name}-${randomUUID()}@example.test`, emailVerifiedAt: new Date() },
   })));
+  const organizer = await prisma.organizerProfile.create({ data: { id: owner.id, businessName: "Gift events" } });
+  const event = await prisma.event.create({ data: {
+    organizerId: organizer.id, title: 'Gift checkout event', eventCode: randomUUID().slice(0, 6),
+    startsAt: new Date(Date.now() + 86_400_000), status: 'published', totalCapacity: 50,
+  } });
   const merchant = await registerMerchant(owner.id, { legalName: 'Checkout merchant', displayName: 'Checkout merchant', country: 'ZW' });
   await createMerchantBranch(owner.id, merchant.id, { name: 'Outside', address: 'Fixture address' });
   await prisma.merchant.update({ where: { id: merchant.id }, data: { status: 'verified' } });
@@ -76,6 +82,34 @@ test('Smile&Pay sandbox issues gifts and vouchers once after exact payment confi
     assert.equal(await prisma.giftCard.count({ where: { purchaserId: buyer.id, notificationSubmittedAt: null } }), 2);
     assert.equal(await prisma.retailVoucherEntitlement.count({ where: { paymentId: paidVoucher.paymentId } }), 1);
 
+    const deliveryAt = new Date(Date.now() + 3_600_000).toISOString();
+    for (const [scope, targetId] of [['universal', undefined], ['organizer', organizer.id], ['event', event.id]] as const) {
+      const input = {
+        kind: 'tick3t' as const, key: randomUUID(),
+        purchase: {
+          scope, targetId, amountMinor: 1000, currency: 'USD', recipientEmail: owner.email,
+          design: 'Celebrate', message: 'Enjoy the show', ...(scope === 'event' && { deliveryAt }),
+        },
+      };
+      const checkout = await beginSmileGiftCheckout(buyer.id, input, gateway, urls);
+      assert.equal((await beginSmileGiftCheckout(buyer.id, input, gateway, urls)).paymentId, checkout.paymentId);
+      assert.equal(await prisma.giftCard.findUnique({ where: { paymentId: checkout.paymentId } }), null);
+      const checks = await Promise.all([
+        refreshSmileGiftCheckout({ id: checkout.paymentId }, gateway),
+        refreshSmileGiftCheckout({ id: checkout.paymentId }, gateway),
+      ]);
+      assert.deepEqual(checks.map(row => row?.fulfillmentStatus), ['issued', 'issued']);
+      const gift = await prisma.giftCard.findUniqueOrThrow({ where: { paymentId: checkout.paymentId } });
+      assert.equal(gift.balanceMinor, 1000);
+      assert.equal(gift.scope, scope);
+      assert.equal(gift.organizerId, targetId ? organizer.id : null);
+      assert.equal(gift.eventId, scope === 'event' ? event.id : null);
+      assert.equal(gift.deliveryAt?.toISOString() ?? null, scope === 'event' ? deliveryAt : null);
+      const available = (await listUnclaimedGifts(owner.id)).some(row => row.id === gift.id);
+      assert.equal(available, scope !== 'event');
+      if (scope === 'event') await assert.rejects(recoverReceivedGift(owner.id, gift.id));
+    }
+
     const failed = await beginSmileGiftCheckout(buyer.id, { ...multi, key: randomUUID() }, gateway, urls);
     state = 'failed';
     assert.equal((await refreshSmileGiftCheckout({ id: failed.paymentId }, gateway))?.status, 'failed');
@@ -92,6 +126,8 @@ test('Smile&Pay sandbox issues gifts and vouchers once after exact payment confi
     await prisma.merchantBranch.deleteMany({ where: { merchantId: merchant.id } });
     await prisma.merchantMember.deleteMany({ where: { merchantId: merchant.id } });
     await prisma.merchant.delete({ where: { id: merchant.id } });
+    await prisma.event.delete({ where: { id: event.id } });
+    await prisma.organizerProfile.delete({ where: { id: organizer.id } });
     await prisma.user.deleteMany({ where: { id: { in: [owner.id, buyer.id] } } });
     await prisma.$disconnect();
   }

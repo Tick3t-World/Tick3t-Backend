@@ -87,7 +87,7 @@ test('sandbox resale holds a single listing and rotates admission only after pay
     assert.equal((await prisma.marketplaceOffer.findUniqueOrThrow({ where: { id: accepted.id } })).status, 'rejected');
     await respondToSmileResaleOffer(pending.id, seller.id, 'accept');
     const pendingInput = { ...input, offerId: pending.id, checkoutKey: randomUUID(), priceMinor: pending.offerAmount.mul(100).toNumber() };
-    await assert.rejects(beginSmileResaleCheckout(pending.buyerId, input, gateway, urls), /no longer available/);
+    await assert.rejects(beginSmileResaleCheckout(pending.buyerId, { ...input, checkoutKey: randomUUID() }, gateway, urls), /no longer available/);
     await assert.rejects(beginSmileResaleCheckout(accepted.buyerId, pendingInput, gateway, urls), /no longer available/);
     await assert.rejects(rejectOffer(pending.id, seller.id), /no longer pending/);
     await assert.rejects(initiateOfferPayment({

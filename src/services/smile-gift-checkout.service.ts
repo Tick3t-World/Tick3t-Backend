@@ -23,7 +23,7 @@ export async function beginSmileGiftCheckout(
       redirectUrl = await gateway.initiate({
         reference: result.reference, amountMinor: result.amountMinor, buyerEmail: buyer.email,
         title: input.kind === 'paid_voucher' ? 'Tick3t retail voucher' : 'Tick3t gift card',
-        description: 'Sandbox retail gift', returnUrl: returnUrl.href, resultUrl: urls.resultUrl,
+        description: input.kind === 'tick3t' ? 'Sandbox Tick3t gift card' : 'Sandbox retail gift', returnUrl: returnUrl.href, resultUrl: urls.resultUrl,
       });
     } catch {
       // Preserve the original payment for authenticated reconciliation after a network interruption.
