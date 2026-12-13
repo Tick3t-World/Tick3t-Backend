@@ -1,3 +1,4 @@
+import { payoutRequestSchema } from '../../lib/payout-request';
 import { config } from '../../config';
 import { uploadImage } from '../../lib/storage';
 import { FastifyInstance } from 'fastify';
@@ -151,17 +152,13 @@ export default async function organizerRoutes(fastify: FastifyInstance) {
   });
 
   // GET /organizers/me/revenue
-  fastify.get('/me/revenue', { preHandler: requireRole('organizer', 'admin') }, async (request) => {
+  fastify.get('/me/revenue', { preHandler: requireRole('organizer', 'admin') }, async (request, reply) => {
+    reply.header('Cache-Control', 'private, no-store');
     return paymentService.getOrganizerPayouts(request.user!.sub);
   });
 
   // POST /organizers/me/payouts/request
   fastify.post('/me/payouts/request', { preHandler: requireRole('organizer', 'admin') }, async (request) => {
-    const schema = z.object({
-      amount: z.number().positive(),
-      method: z.enum(['ton_wallet', 'bank_transfer']),
-      notes: z.string().max(500).optional(),
-    });
-    return paymentService.requestPayout(request.user!.sub, schema.parse(request.body));
+    return paymentService.requestPayout(request.user!.sub, payoutRequestSchema.parse(request.body));
   });
 }

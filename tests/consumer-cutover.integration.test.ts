@@ -254,7 +254,7 @@ test('personal pending payouts exclude settled, failed, foreign currency and oth
   try {
     for (const payload of [{ amount: 0.001, notes: 'Bank details' }, { amount: 1, notes: '   ' }]) {
       const rejected = await app.inject({
-        method: 'POST', url: '/account/payouts', headers, payload: { ...payload, method: 'bank_transfer' },
+        method: 'POST', url: '/account/payouts', headers, payload: { ...payload, requestKey: '0'.repeat(64), method: 'bank_transfer' },
       });
       assert.equal(rejected.statusCode, 400);
       assert.match(rejected.body, /notes|amount|details|multiple|validation/i);
@@ -270,7 +270,9 @@ test('personal pending payouts exclude settled, failed, foreign currency and oth
     ] });
     const result = await app.inject({ url: '/account/balance', headers });
     assert.equal(result.statusCode, 200);
-    assert.deepEqual(result.json(), { earned: 0, pending: 3.3, reserved: 6.6, available: 0, currency: 'USD' });
+    const { requestKey, ...ledger } = result.json();
+    assert.match(requestKey, /^[a-f0-9]{64}$/);
+    assert.deepEqual(ledger, { earned: 0, pending: 3.3, reserved: 6.6, available: 0, currency: 'USD' });
   } finally {
     const ids = users.map(u => u.id);
     await prisma.payout.deleteMany({ where: { recipientId: { in: ids } } });

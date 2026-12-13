@@ -9,8 +9,8 @@ Updated 13 December 2026. The code is in three draft PRs. Production cutover and
 | Repository | Review | Checkpoint |
 | --- | --- | --- |
 | Tick3t-Backend | [#9](https://github.com/Tick3t-World/Tick3t-Backend/pull/9) | TON changes are in [ce750da](https://github.com/Tick3t-World/Tick3t-Backend/commit/ce750da3558733e4eafc81173e39fd73917ebb44). The wallet and organiser code landed in [407fd89](https://github.com/Tick3t-World/Tick3t-Backend/commit/407fd89fc78f126184d86bd22fdaad04c653aa3e). |
-| tick3t-website | [#11](https://github.com/Tick3t-World/tick3t-website/pull/11) | [d39bf00](https://github.com/Tick3t-World/tick3t-website/commit/d39bf007850b28984c2240ca9fe6eb1945530659) |
-| Tick3t-App | [#5](https://github.com/Tick3t-World/Tick3t-App/pull/5) | [5252c60](https://github.com/Tick3t-World/Tick3t-App/commit/5252c60186dcb9d7ef18632b770f721459c8b491) |
+| tick3t-website | [#11](https://github.com/Tick3t-World/tick3t-website/pull/11) | [659eeb9](https://github.com/Tick3t-World/tick3t-website/commit/659eeb9d0e54932fffad14e776f1a7bdc4cddf70) |
+| Tick3t-App | [#5](https://github.com/Tick3t-World/Tick3t-App/pull/5) | [80ed394](https://github.com/Tick3t-World/Tick3t-App/commit/80ed394441eb7c7e8914919149418d92a4ee91b7) |
 
 All three use `codex/central-backend-cutover` based on `codex/integration-readiness`. Check the base PRs and intervening changes before merging. Fetch current GitHub heads even if local clones exist. Compare Git trees if commit metadata differs. Preserve concurrent work and push fast-forward updates only. The user authorised continuing review work. No production deployment, real payments or transfers were performed in this checkpoint.
 
@@ -34,11 +34,11 @@ All three use `codex/central-backend-cutover` based on `codex/integration-readin
 
 ## Ticket design and Vault balance checkpoint
 
-- Apply migration `20261213060000_event_ticket_design` before deploying the backend. All 43 migrations applied on a fresh PostgreSQL database. The application uses Node 22 or later for PNG checksum validation.
+- Apply migration `20261213060000_event_ticket_design` before deploying the backend. At that checkpoint 43 migrations applied on a fresh PostgreSQL database. The application uses Node 22 or later for PNG checksum validation.
 - POST /events/publish stores one 1120 × 480 static PNG and the editor settings per designed event inside the publication transaction. GET /organizers/me/events/:id/ticket-design restricts settings to the publishing account. GET /events/:id/ticket-artwork.png returns only the public artwork of published events. Never embed buyer data or credentials in it.
 - The web review screen captures the template and layers without the editor grid. The web and mobile Vault show artwork independently of live admission codes. Earlier events remain usable without art. Animations are static on issued tickets. Changes to dates or venues after publication do not regenerate the image. Check the event update flow before release.
 - Local Chromium rendered 17 templates and four custom layouts with a text layer. All 21 outputs passed backend PNG validation and filled the canvas. Integration coverage includes malformed image rejection with draft retention, owner access, buyer Vault, independent QR authorization and organiser attribution. Test live hosted backgrounds and real devices separately.
-- Web and mobile Vault read earned, pending and available amounts from GET /account/balance. Pending includes USD payouts in pending or processing status. Completed payouts remain reserved but do not count toward pending. Failed reads allow retry. The web Vault disables payout submission while a request is in progress. The account endpoint rejects fractional cents and requires bank details for bank transfers. POST /account/payouts submits a request only. No money was moved.
+- Web and mobile Vault now read the same balance plus recent receipts from GET /account/payouts. Pending includes USD payouts in pending or processing status. Completed payouts remain reserved but do not count toward pending. Failed reads allow retry. The web Vault disables payout submission while a request is in progress. The account endpoint rejects fractional cents and requires bank details for bank transfers. POST /account/payouts submits a request only. No money was moved.
 
 ## Marketplace expiry checkpoint
 
@@ -52,9 +52,17 @@ All three use `codex/central-backend-cutover` based on `codex/integration-readin
 - Paid publication remains unavailable in production until a live adapter is implemented. Do not enable sandbox payments in production. Existing paid events were not modified. Review existing inventory and legacy payment routes during staging verification. The test suite supplies isolated configuration values without provider requests.
 - Event detail resale totals exclude unpublished and started events as well as expired listings. No new migration is needed for these changes.
 
+## Personal withdrawals and support checkpoint
+
+- Apply `20261213070000_payout_request_key` and `20261213080000_support_messages` after the ticket design migration. Verified 45 migrations on a fresh local database and separately upgraded a 43-migration database containing pending and completed payouts. Both prior rows retained their amounts and statuses.
+- GET /account/balance and the balance in GET /account/payouts and GET /organizers/me/revenue include a requestKey. Send that key with the amount, method and bank instructions to POST /account/payouts or POST /organizers/me/payouts/request. Legacy callers without a key must refresh and upgrade. Coordinate backend and client releases. Both clients show the five most recent receipts. Bank details are excluded from the response. Stored bank instructions still require a data retention and access review before launch.
+- Identical retries return the same receipt. Changed requests sharing a key and stale balances conflict. Terminal admin decisions cannot be reversed through a competing update. No actual bank payout, payment provider or real customer account was used. Tested a dropped POST response in local Chromium against the real API and disposable PostgreSQL. After refresh and reload, only one receipt was present.
+- Web /support and mobile Profile → Help & Support use GET and POST /support/me. Set SUPPORT_STAFF_IDS to approved current admin user IDs in the target environment before enabling messaging. The staff inbox on web /support checks the allowlist and current database role on each read and write. Leave SUPPORT_EMAIL unset unless a monitored mailbox is verified. No staff or contact values were configured in production.
+- Support is asynchronous. The open conversation checks for replies every 15 seconds. Chromium testing verified a bug report and reply in two signed-in local browser sessions. Physical device verification, response staffing and account retention policy are pending. Removed mobile claims that every ticket was minted and the unsupported live chat response time.
+
 ## Next work in order
 
-- [ ] Check withdrawal requests for duplicate submissions, stale balances and account isolation, including retries after a lost response.
+- [ ] Audit reachable profile, notification and social screens for locally generated outcomes and fabricated metrics. Keep username work deferred. Verify mobile support, payout retry and account switching against an isolated staging backend. Check admin reconciliation for payouts which may have been broadcast before a failure was reported.
 - [ ] Verify Cloudinary success on staging, legacy inline images, abandoned uploads, edited event dates and ticket artwork over the real web proxy. Keep buyer QR and event details authoritative. Test mobile retry and background resume.
 - [ ] Implement outstanding organiser capabilities before exposing controls again. Old drafts may contain batch generation, incremental releases, biometric or geographic checks, multisig, Merkle proofs, royalty rates, rewards or VIP early access. The prior UI did not enforce them. Only on-demand issuance, account limits, transfer cooldowns and configured admission checks are offered here. Confirm royalty and payout rules before real settlement.
 - [ ] Trace every reachable web and mobile screen against the backend, including empty, offline, signed-out and failed-request states. Record route, endpoint and evidence. Inspect static numbers, fallback images, local feature state, seed scripts and build outputs. A keyword scan alone cannot certify production. Keep username work out of scope.
@@ -68,7 +76,7 @@ All three use `codex/central-backend-cutover` based on `codex/integration-readin
 
 This checkpoint ran locally with Node 24. Use Node 22 or later, installed workspace dependencies and disposable PostgreSQL. Set NODE_ENV=test, SESSION_SECRET to a test-only value and DATABASE_URL to the isolated database. Never run integration tests against production.
 
-- Backend root ran `npm run db:generate`, `npm run db:migrate`, `npm run typecheck`, `npm run build` and `node --import tsx --test --test-force-exit tests/*.test.ts`. All 51 tests passed on a fresh database. Apple used fixture certificates. Google used local RSA signing and a test transport. No provider or on-chain transaction was attempted.
+- Backend root ran `npm run db:generate`, `npm run db:migrate`, `npm run typecheck`, `npm run build` and `node --import tsx --test --test-force-exit tests/*.test.ts`. All 53 tests passed on a fresh database. Apple used fixture certificates. Google used local RSA signing and a test transport. No provider or on-chain transaction was attempted.
 - Web root ran `node_modules/.bin/tsc -p artifacts/tick3rt/tsconfig.json --noEmit`. In `artifacts/tick3rt` run `node_modules/.bin/vite build --config vite.config.ts`. Both passed with a bundle size warning. Three pricing tests passed with `node --test src/lib/eventPricing.test.mjs` from artifacts/tick3rt. Check GitHub separately since the draft had no web workflow run.
 - Mobile root ran `node_modules/.bin/tsc -p artifacts/tick3t/tsconfig.json --noEmit`. In `artifacts/tick3t` run `node --test context/*.test.mjs` and `CI=1 node_modules/.bin/expo export --platform android --output-dir /tmp/tick3t-android`. Fourteen tests passed. The latest export used --platform all and produced Android, iOS and web bundles.
 

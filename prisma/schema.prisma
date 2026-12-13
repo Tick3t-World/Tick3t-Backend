@@ -188,7 +188,26 @@ model OrganizerProInterest {
   @@map("organizer_pro_interest")
 }
 
+model SupportMessage {
+  id        Int      @id @default(autoincrement())
+  userId    String
+  authorId  String
+  clientKey String
+  fromStaff Boolean
+  topic     String
+  body      String
+  createdAt DateTime @default(now())
+  user      User @relation("SupportOwner", fields: [userId], references: [id], onDelete: Cascade)
+  author    User @relation("SupportAuthor", fields: [authorId], references: [id], onDelete: Cascade)
+
+  @@unique([authorId, clientKey])
+  @@index([userId, id])
+  @@map("support_messages")
+}
+
 model User {
+  supportMessages SupportMessage[] @relation("SupportOwner")
+  sentSupportMessages SupportMessage[] @relation("SupportAuthor")
   organizerProInterest OrganizerProInterest?
   id              String   @id @default(cuid())
   email           String   @unique
@@ -548,6 +567,7 @@ model Payment {
 }
 
 model Payout {
+  requestKey    String?
   id            String              @id @default(cuid())
   recipientId   String
   recipientType PayoutRecipientType
@@ -564,6 +584,7 @@ model Payout {
   recipient User @relation(fields: [recipientId], references: [id])
 
   @@index([recipientId])
+  @@unique([recipientId, requestKey])
   @@map("payouts")
 }
 

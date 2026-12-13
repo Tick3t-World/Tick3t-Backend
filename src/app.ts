@@ -11,6 +11,7 @@ import { config } from './config';
 // Routes
 import authRoutes from './routes/auth';
 import userRoutes from './routes/users';
+import supportRoutes from './routes/support';
 import organizerRoutes from './routes/organizers';
 import eventRoutes from './routes/events';
 import ticketRoutes from './routes/tickets';
@@ -157,6 +158,7 @@ export async function buildApp() {
   }
   await app.register(developerRoutes, { prefix: '/developer' });
   await app.register(adminRoutes, { prefix: '/admin' });
+  await app.register(supportRoutes, { prefix: '/support' });
   await app.register(accountRoutes, { prefix: '/account' });
   await app.register(giftRoutes, { prefix: '/gifts' });
   await app.register(merchantRoutes, { prefix: '/merchants' });
