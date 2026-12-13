@@ -4,23 +4,62 @@ import {randomBytes,createHash} from 'node:crypto';
 import {Prisma} from '@prisma/client';
 import prisma from '../lib/prisma';
 import {prepareMultiStoreFunding} from './multi-store-gift.service';
+import {getSmilePaySandbox} from '../lib/smilepay';
 
-export async function prepareGiftCheckoutRecord(userId:string,raw:unknown,key:string,kind:'multi_store'|'branded'|'paid_voucher'='multi_store'){
- if(process.env.NODE_ENV!=='test'||process.env.GIFT_FUNDING_TEST_ENABLED!=='true'||process.env.GIFT_PAYNOW_TEST_CURRENCY!=='USD')throw Object.assign(new Error('Gift funding unavailable'),{statusCode:503});
- if(!/^[a-zA-Z0-9_-]{16,128}$/.test(key))throw Object.assign(new Error('Invalid checkout key'),{statusCode:400});
- const prepared=await (kind==='paid_voucher'?preparePaidRetailVoucher(userId,raw):kind==='branded'?prepareBrandedGiftFunding(userId,raw):prepareMultiStoreFunding(userId,raw));
- const fingerprint=createHash('sha256').update(JSON.stringify({kind,prepared})).digest('hex');
- const recover=async()=>{const existing=await prisma.giftCheckoutKey.findUnique({where:{userId_key:{userId,key}},include:{payment:true}});if(!existing)return null;if(existing.fingerprint!==fingerprint)throw Object.assign(new Error('Checkout key already used for different details'),{statusCode:409});return {paymentId:existing.paymentId,reference:existing.payment.providerReference!,amountMinor:prepared.amountMinor,currency:prepared.currency,reused:true};};
- const existing=await recover();if(existing)return existing;
- try{return await prisma.$transaction(async tx=>{
-  const payment=await tx.payment.create({data:{userId,amount:(prepared.amountMinor/100).toFixed(2),currency:prepared.currency,paymentMethod:'paynow_zw',status:'pending',metadataJson:prepared.metadata}});
-  const reference='T3-'+randomBytes(12).toString('hex')+'-'+payment.id;
-  await tx.payment.update({where:{id:payment.id},data:{providerReference:reference}});
-  await tx.giftCheckoutKey.create({data:{userId,key,fingerprint,paymentId:payment.id}});
-  return {paymentId:payment.id,reference,amountMinor:prepared.amountMinor,currency:prepared.currency,reused:false};
- },{isolationLevel:'Serializable'});}catch(error){if(error instanceof Prisma.PrismaClientKnownRequestError&&['P2002','P2034'].includes(error.code)){const prior=await recover();if(prior)return prior;}throw error;}
+export type GiftCheckoutKind = 'multi_store' | 'branded' | 'paid_voucher';
+
+export async function prepareGiftCheckoutRecord(userId: string, raw: unknown, key: string, kind: GiftCheckoutKind = 'multi_store') {
+  if (process.env.NODE_ENV !== 'test' || process.env.GIFT_FUNDING_TEST_ENABLED !== 'true' || process.env.GIFT_PAYNOW_TEST_CURRENCY !== 'USD') {
+    throw Object.assign(new Error('Gift funding unavailable'), { statusCode: 503 });
+  }
+  return prepareGiftCheckoutForGateway(userId, raw, key, kind, 'paynow_zw');
 }
 
+export async function prepareGiftCheckoutForGateway(
+  userId: string, raw: unknown, key: string, kind: GiftCheckoutKind, paymentMethod: 'paynow_zw' | 'smilepay_zw',
+) {
+  if (!/^[a-zA-Z0-9_-]{16,128}$/.test(key)) throw Object.assign(new Error('Invalid checkout key'), { statusCode: 400 });
+  const prepare = kind === 'paid_voucher' ? preparePaidRetailVoucher : kind === 'branded' ? prepareBrandedGiftFunding : prepareMultiStoreFunding;
+  const prepared = await prepare(userId, raw);
+  const fingerprint = createHash('sha256').update(JSON.stringify({ kind, prepared })).digest('hex');
+
+  const recover = async () => {
+    const existing = await prisma.giftCheckoutKey.findUnique({
+      where: { userId_key: { userId, key } }, include: { payment: true },
+    });
+    if (!existing) return null;
+    if (existing.fingerprint !== fingerprint || existing.payment.paymentMethod !== paymentMethod || !existing.payment.providerReference) {
+      throw Object.assign(new Error('Checkout key already used for a different purchase'), { statusCode: 409 });
+    }
+    return {
+      paymentId: existing.paymentId, reference: existing.payment.providerReference,
+      amountMinor: prepared.amountMinor, currency: prepared.currency, reused: true,
+    };
+  };
+  const existing = await recover();
+  if (existing) return existing;
+
+  try {
+    return await prisma.$transaction(async tx => {
+      const payment = await tx.payment.create({ data: {
+        userId, amount: (prepared.amountMinor / 100).toFixed(2), currency: prepared.currency,
+        paymentMethod, status: 'pending', metadataJson: prepared.metadata,
+      } });
+      const reference = paymentMethod === 'smilepay_zw'
+        ? 'T3S-' + randomBytes(16).toString('hex')
+        : 'T3-' + randomBytes(12).toString('hex') + '-' + payment.id;
+      await tx.payment.update({ where: { id: payment.id }, data: { providerReference: reference } });
+      await tx.giftCheckoutKey.create({ data: { userId, key, fingerprint, paymentId: payment.id } });
+      return { paymentId: payment.id, reference, amountMinor: prepared.amountMinor, currency: prepared.currency, reused: false };
+    }, { isolationLevel: 'Serializable' });
+  } catch (error) {
+    if (error instanceof Prisma.PrismaClientKnownRequestError && ['P2002', 'P2034'].includes(error.code)) {
+      const prior = await recover();
+      if (prior) return prior;
+    }
+    throw error;
+  }
+}
 
 // Injected sandbox transport only: never calls a live gateway from this service.
 type SandboxCheckout = (input:{reference:string;amountMinor:number;currency:string})=>Promise<{redirectUrl:string;reference:string}>;
@@ -37,12 +76,14 @@ export async function initiateSandboxGiftCheckout(userId:string,raw:unknown,key:
 
 // Read-only recovery, independent of current catalogue availability.
 export async function getRetailCheckoutStatus(userId:string,paymentId:string){
- const p=await prisma.payment.findFirst({where:{id:paymentId,userId,giftCheckoutKey:{isNot:null}},select:{id:true,status:true,amount:true,currency:true,metadataJson:true,giftCard:{select:{id:true}},retailVoucher:{select:{id:true}}}});
+ const p=await prisma.payment.findFirst({where:{id:paymentId,userId,giftCheckoutKey:{isNot:null}},select:{id:true,status:true,amount:true,currency:true,metadataJson:true,paymentMethod:true,giftCheckoutKey:{select:{redirectUrl:true}},giftCard:{select:{id:true}},retailVoucher:{select:{id:true}}}});
  if(!p)throw Object.assign(new Error('Checkout unavailable'),{statusCode:404});
  const meta=p.metadataJson as {type?:string}|null;
  if(!['gift_card','retail_voucher'].includes(meta?.type??''))throw Object.assign(new Error('Checkout unavailable'),{statusCode:404});
  const fulfillmentId=p.giftCard?.id??p.retailVoucher?.id??null;
- return {paymentId:p.id,status:p.status,amountMinor:Number(p.amount.mul(100).toString()),currency:p.currency,fulfillmentStatus:fulfillmentId?'issued':p.status==='completed'?'reconciliation_required':'not_issued',checkoutAvailable:false};
+ const sandbox = p.paymentMethod === 'smilepay_zw' && getSmilePaySandbox() !== null;
+ return {paymentId:p.id,status:p.status,amountMinor:Number(p.amount.mul(100).toString()),currency:p.currency,fulfillmentStatus:fulfillmentId?'issued':p.status==='completed'?'reconciliation_required':'not_issued',checkoutAvailable:sandbox,
+  ...(sandbox && p.status === 'pending' && p.giftCheckoutKey?.redirectUrl ? {redirectUrl:p.giftCheckoutKey.redirectUrl} : {})};
 }
 
 

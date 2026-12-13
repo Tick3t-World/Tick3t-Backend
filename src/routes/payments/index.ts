@@ -5,6 +5,7 @@ import { getSmilePaySandbox, isSmilePayReference } from '../../lib/smilepay';
 import { config } from '../../config';
 import { beginSmileTicketCheckout, getPendingSmileTicketCheckout, refreshSmileTicketCheckout, smileSandboxReturnUrls } from '../../services/smile-ticket-checkout.service';
 import { beginSmileResaleCheckout, listSmileResaleCheckouts, refreshSmileResaleCheckout } from '../../services/smile-resale-checkout.service';
+import { refreshSmileGiftCheckout } from '../../services/smile-gift-checkout.service';
 import * as paymentService from '../../services/payment.service';
 
 export default async function paymentRoutes(fastify: FastifyInstance) {
@@ -82,7 +83,10 @@ export default async function paymentRoutes(fastify: FastifyInstance) {
     if (body.success) {
       const criteria = { payment: { providerReference: body.data.orderReference } };
       const ticketCheckout = await refreshSmileTicketCheckout(criteria, configured.gateway);
-      if (!ticketCheckout) await refreshSmileResaleCheckout(criteria, configured.gateway);
+      if (!ticketCheckout) {
+        const resaleCheckout = await refreshSmileResaleCheckout(criteria, configured.gateway);
+        if (!resaleCheckout) await refreshSmileGiftCheckout(criteria.payment, configured.gateway);
+      }
     }
     return reply.status(204).send();
   });

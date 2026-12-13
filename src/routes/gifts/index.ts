@@ -1,3 +1,7 @@
+import { beginSmileGiftCheckout, refreshSmileGiftCheckout } from '../../services/smile-gift-checkout.service';
+import { smileSandboxReturnUrls } from '../../services/smile-ticket-checkout.service';
+import { getSmilePaySandbox } from '../../lib/smilepay';
+import { config } from '../../config';
 import {prepareGiftCheckoutRecord,getRetailCheckoutStatus,listRetailCheckoutHistory,recoverRetailCheckout,releaseFailedRetailCheckout} from '../../services/gift-checkout-initiation.service';
 import {createRetailVoucherToken} from '../../services/retail-voucher-token.service';
 import {requestVoucherRedemption,approveVoucherRequest,declineVoucherRequest,listPendingVoucherRequests,getVoucherRequestStatus} from '../../services/retail-voucher-redemption.service';
@@ -58,12 +62,35 @@ export default async function giftRoutes(app: FastifyInstance) {
   app.post('/retail-checkout/recover',{config:{rateLimit:{max:10,timeWindow:'1 minute'}}},async request=>recoverRetailCheckout(request.user!.sub,z.object({key:z.string().min(16).max(128)}).strict().parse(request.body).key));
   app.get('/retail-checkout/history',{config:{rateLimit:{max:30,timeWindow:'1 minute'}}},async request=>listRetailCheckoutHistory(request.user!.sub,z.object({page:z.coerce.number().int().min(1).max(10000).default(1)}).strict().parse(request.query).page));
   app.get('/retail-checkout/:id/status',{config:{rateLimit:{max:30,timeWindow:'1 minute'}}},async request=>getRetailCheckoutStatus(request.user!.sub,z.object({id:z.string().min(1).max(128)}).strict().parse(request.params).id));
-  app.get('/retail-checkout/availability',async ()=>({preparationAvailable:process.env.NODE_ENV==='test'&&process.env.GIFT_FUNDING_TEST_ENABLED==='true'&&process.env.GIFT_PAYNOW_TEST_CURRENCY==='USD',checkoutAvailable:false}));
-  app.post('/retail-checkout/prepare',{config:{rateLimit:{max:10,timeWindow:'1 minute'}}},async (request,reply)=>{
-    if(process.env.NODE_ENV!=='test'||process.env.GIFT_FUNDING_TEST_ENABLED!=='true'||process.env.GIFT_PAYNOW_TEST_CURRENCY!=='USD')return reply.code(503).send({error:'Gift funding unavailable'});
-    const input=z.object({kind:z.enum(['multi_store','branded','paid_voucher']),key:z.string().min(16).max(128),purchase:z.unknown()}).strict().parse(request.body);
-    const record=await prepareGiftCheckoutRecord(request.user!.sub,input.purchase,input.key,input.kind);
-    return {paymentId:record.paymentId,amountMinor:record.amountMinor,currency:record.currency,reused:record.reused,checkoutAvailable:false};
+  const giftTestEnabled = () => process.env.NODE_ENV === 'test' && process.env.GIFT_FUNDING_TEST_ENABLED === 'true' &&
+    process.env.GIFT_PAYNOW_TEST_CURRENCY === 'USD';
+  const sandboxConfig = () => {
+    const gateway = getSmilePaySandbox();
+    const urls = smileSandboxReturnUrls(config.frontendUrl, config.apiBaseUrl);
+    return gateway && urls ? { gateway, urls } : null;
+  };
+  app.get('/retail-checkout/availability', async () => {
+    const checkoutAvailable = sandboxConfig() !== null;
+    return { preparationAvailable: checkoutAvailable || giftTestEnabled(), checkoutAvailable };
+  });
+  app.post('/retail-checkout/prepare', { config: { rateLimit: { max: 10, timeWindow: '1 minute' } } }, async (request, reply) => {
+    const sandbox = sandboxConfig();
+    if (!sandbox && !giftTestEnabled()) return reply.code(503).send({ error: 'Gift funding unavailable' });
+    const input = z.object({
+      kind: z.enum(['multi_store', 'branded', 'paid_voucher']),
+      key: z.string().min(16).max(128), purchase: z.unknown(),
+    }).strict().parse(request.body);
+    if (sandbox) return beginSmileGiftCheckout(request.user!.sub, { ...input, purchase: input.purchase }, sandbox.gateway, sandbox.urls);
+    const record = await prepareGiftCheckoutRecord(request.user!.sub, input.purchase, input.key, input.kind);
+    return { paymentId: record.paymentId, amountMinor: record.amountMinor, currency: record.currency, reused: record.reused, checkoutAvailable: false };
+  });
+  app.post('/retail-checkout/:id/check', { config: { rateLimit: { max: 12, timeWindow: '1 minute' } } }, async (request, reply) => {
+    const sandbox = sandboxConfig();
+    if (!sandbox) return reply.code(503).send({ error: 'Sandbox gift checkout is unavailable' });
+    const { id } = z.object({ id: z.string().min(1).max(128) }).parse(request.params);
+    const checkout = await refreshSmileGiftCheckout({ id, userId: request.user!.sub }, sandbox.gateway);
+    if (!checkout) return reply.code(404).send({ error: 'Checkout unavailable' });
+    return checkout;
   });
   app.get('/retail-merchants', async request=>listGiftMerchants(request.query));
   app.post('/multi-store/quote',{config:{rateLimit:{max:10,timeWindow:'1 minute'}}},async request=>quoteMultiStoreGift(request.body));

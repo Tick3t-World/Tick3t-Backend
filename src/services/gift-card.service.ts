@@ -276,7 +276,7 @@ export async function resendGiftNotification(userId: string, giftId: string) {
 
 // Trusted provider adapter entry point only. Evidence must already be authenticated.
 // No HTTP route may accept raw customer evidence for this operation.
-export async function confirmGiftFunding(paymentId: string, evidence: unknown) {
+export async function confirmGiftFunding(paymentId: string, evidence: unknown, options: { notify?: boolean } = {}) {
   const payment = await prisma.payment.findUnique({ where: { id: paymentId } });
   if (!payment || !payment.providerReference || !['pending', 'completed'].includes(payment.status)) throw unavailable();
   giftMetadata.parse(payment.metadataJson);
@@ -297,6 +297,7 @@ export async function confirmGiftFunding(paymentId: string, evidence: unknown) {
   }
   // Retrying verified evidence also repairs a crash between confirmation and issuance.
   const gift = await issueVerifiedGift(payment.id);
+  if (options.notify === false) return { giftId: gift.id, status: 'issued' };
   // Funding success is independent of notification availability.
   // Repeated trusted confirmations can retry queue submission.
   try {

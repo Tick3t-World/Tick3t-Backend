@@ -1082,6 +1082,7 @@ model GiftCheckoutKey {
   key String
   fingerprint String
   paymentId String @unique
+  redirectUrl String?
   createdAt DateTime @default(now())
   payment Payment @relation(fields: [paymentId], references: [id], onDelete: Restrict)
   @@id([userId, key])
