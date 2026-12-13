@@ -9,8 +9,8 @@ Updated 13 December 2026. The code is in three draft PRs. Production cutover and
 | Repository | Review | Checkpoint |
 | --- | --- | --- |
 | Tick3t-Backend | [#9](https://github.com/Tick3t-World/Tick3t-Backend/pull/9) | TON changes are in [ce750da](https://github.com/Tick3t-World/Tick3t-Backend/commit/ce750da3558733e4eafc81173e39fd73917ebb44). The wallet and organiser code landed in [407fd89](https://github.com/Tick3t-World/Tick3t-Backend/commit/407fd89fc78f126184d86bd22fdaad04c653aa3e). |
-| tick3t-website | [#11](https://github.com/Tick3t-World/tick3t-website/pull/11) | [659eeb9](https://github.com/Tick3t-World/tick3t-website/commit/659eeb9d0e54932fffad14e776f1a7bdc4cddf70) |
-| Tick3t-App | [#5](https://github.com/Tick3t-World/Tick3t-App/pull/5) | [80ed394](https://github.com/Tick3t-World/Tick3t-App/commit/80ed394441eb7c7e8914919149418d92a4ee91b7) |
+| tick3t-website | [#11](https://github.com/Tick3t-World/tick3t-website/pull/11) | [a8b0472](https://github.com/Tick3t-World/tick3t-website/commit/a8b047283fb70d0a626421c9509f3d1a5fe84667) |
+| Tick3t-App | [#5](https://github.com/Tick3t-World/Tick3t-App/pull/5) | [dc74b04](https://github.com/Tick3t-World/Tick3t-App/commit/dc74b048dfe80e17183afa9fe3b1f36ce56eea68) |
 
 All three use `codex/central-backend-cutover` based on `codex/integration-readiness`. Check the base PRs and intervening changes before merging. Fetch current GitHub heads even if local clones exist. Compare Git trees if commit metadata differs. Preserve concurrent work and push fast-forward updates only. The user authorised continuing review work. No production deployment, real payments or transfers were performed in this checkpoint.
 
@@ -60,9 +60,16 @@ All three use `codex/central-backend-cutover` based on `codex/integration-readin
 - Web /support and mobile Profile → Help & Support use GET and POST /support/me. Set SUPPORT_STAFF_IDS to approved current admin user IDs in the target environment before enabling messaging. The staff inbox on web /support checks the allowlist and current database role on each read and write. Leave SUPPORT_EMAIL unset unless a monitored mailbox is verified. No staff or contact values were configured in production.
 - Support is asynchronous. The open conversation checks for replies every 15 seconds. Chromium testing verified a bug report and reply in two signed-in local browser sessions. Physical device verification, response staffing and account retention policy are pending. Removed mobile claims that every ticket was minted and the unsupported live chat response time.
 
+## Notification inbox checkpoint
+
+- Apply `20261213090000_notification_dismissals` before both clients. All 46 migrations passed on a fresh database. GET /users/me/notifications returns visible pages and an unread count using stored preferences. POST /users/me/notifications/batch accepts up to 100 selected IDs per read or dismiss action. The authenticated account owns the rows. New arrivals are unaffected.
+- Mobile retains undo and uploads legacy account-specific dismissals on first inbox load. It clears that account’s old key only after acknowledgement. A mismatched expectedAccount returns 409. Test interrupted migration, switching users, offline recovery, foreground refresh and undo on physical devices.
+- Local Chromium, API and PostgreSQL verified a desktop dismissal and a separate read followed by a narrow-screen reload. The dismissed row stayed gone and the remaining alert stayed read. Backend tests cover muted categories, account isolation, retry and concurrent arrivals. Check cross-device convergence in staging.
+- Mobile profile reads social handles via /users/me and follows via /users/me/following. Handles are user-entered profile fields and cannot establish partner identity or admission rights.
+
 ## Next work in order
 
-- [ ] Audit reachable profile, notification and social screens for locally generated outcomes and fabricated metrics. Keep username work deferred. Verify mobile support, payout retry and account switching against an isolated staging backend. Check admin reconciliation for payouts which may have been broadcast before a failure was reported.
+- [ ] Audit reachable profile and social screens for locally generated outcomes and fabricated metrics. Keep username work deferred. Verify mobile support, payout retry and account switching against an isolated staging backend. Check admin reconciliation for payouts which may have been broadcast before a failure was reported.
 - [ ] Verify Cloudinary success on staging, legacy inline images, abandoned uploads, edited event dates and ticket artwork over the real web proxy. Keep buyer QR and event details authoritative. Test mobile retry and background resume.
 - [ ] Implement outstanding organiser capabilities before exposing controls again. Old drafts may contain batch generation, incremental releases, biometric or geographic checks, multisig, Merkle proofs, royalty rates, rewards or VIP early access. The prior UI did not enforce them. Only on-demand issuance, account limits, transfer cooldowns and configured admission checks are offered here. Confirm royalty and payout rules before real settlement.
 - [ ] Trace every reachable web and mobile screen against the backend, including empty, offline, signed-out and failed-request states. Record route, endpoint and evidence. Inspect static numbers, fallback images, local feature state, seed scripts and build outputs. A keyword scan alone cannot certify production. Keep username work out of scope.
@@ -76,8 +83,8 @@ All three use `codex/central-backend-cutover` based on `codex/integration-readin
 
 This checkpoint ran locally with Node 24. Use Node 22 or later, installed workspace dependencies and disposable PostgreSQL. Set NODE_ENV=test, SESSION_SECRET to a test-only value and DATABASE_URL to the isolated database. Never run integration tests against production.
 
-- Backend root ran `npm run db:generate`, `npm run db:migrate`, `npm run typecheck`, `npm run build` and `node --import tsx --test --test-force-exit tests/*.test.ts`. All 53 tests passed on a fresh database. Apple used fixture certificates. Google used local RSA signing and a test transport. No provider or on-chain transaction was attempted.
+- Backend root ran `npm run db:generate`, `npm run db:migrate`, `npm run typecheck`, `npm run build` and `node --import tsx --test --test-force-exit tests/*.test.ts`. All 54 tests passed on a fresh database. Apple used fixture certificates. Google used local RSA signing and a test transport. No provider or on-chain transaction was attempted.
 - Web root ran `node_modules/.bin/tsc -p artifacts/tick3rt/tsconfig.json --noEmit`. In `artifacts/tick3rt` run `node_modules/.bin/vite build --config vite.config.ts`. Both passed with a bundle size warning. Three pricing tests passed with `node --test src/lib/eventPricing.test.mjs` from artifacts/tick3rt. Check GitHub separately since the draft had no web workflow run.
-- Mobile root ran `node_modules/.bin/tsc -p artifacts/tick3t/tsconfig.json --noEmit`. In `artifacts/tick3t` run `node --test context/*.test.mjs` and `CI=1 node_modules/.bin/expo export --platform android --output-dir /tmp/tick3t-android`. Fourteen tests passed. The latest export used --platform all and produced Android, iOS and web bundles.
+- Mobile root ran `node_modules/.bin/tsc -p artifacts/tick3t/tsconfig.json --noEmit`. In `artifacts/tick3t` run `node --test context/*.test.mjs` and `CI=1 node_modules/.bin/expo export --platform android --output-dir /tmp/tick3t-android`. Sixteen tests passed. The latest export used --platform all and produced Android, iOS and web bundles.
 
 Update this file and all three PR descriptions when scope, results or blockers change. Do not include credentials, QR values, wallet links or session tokens.

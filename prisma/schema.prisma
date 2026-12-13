@@ -781,6 +781,7 @@ model WaitlistEntry {
 }
 
 model Notification {
+  dismissedAt DateTime?
   id        String           @id @default(cuid())
   userId    String
   type      NotificationType
@@ -793,6 +794,7 @@ model Notification {
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId, readAt])
+  @@index([userId, dismissedAt, createdAt, id])
   @@map("notifications")
 }
 

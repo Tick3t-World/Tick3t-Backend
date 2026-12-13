@@ -109,12 +109,26 @@ export default async function userRoutes(fastify: FastifyInstance) {
   });
 
   // GET /users/me/notifications
-  fastify.get('/me/notifications', async (request) => {
+  fastify.get('/me/notifications', async (request, reply) => {
+    reply.header('Cache-Control', 'private, no-store');
     const { page, limit } = z.object({
-      page: z.coerce.number().default(1),
-      limit: z.coerce.number().default(20),
+      page: z.coerce.number().int().min(1).max(10000).default(1),
+      limit: z.coerce.number().int().min(1).max(100).default(20),
     }).parse(request.query);
     return userService.getNotifications(request.user!.sub, page, limit);
+  });
+
+  // Only change the rows actually selected, even if new alerts arrive during undo.
+  fastify.post('/me/notifications/batch', async (request, reply) => {
+    const input = z.object({
+      expectedAccount: z.string().min(1).max(128).optional(),
+      action: z.enum(['read', 'dismiss']),
+      ids: z.array(z.string().min(1).max(128)).min(1).max(100),
+    }).strict().parse(request.body);
+    if (input.expectedAccount && input.expectedAccount !== request.user!.sub) {
+      return reply.code(409).send({ message: 'Account changed, reload your inbox.' });
+    }
+    return userService.updateNotifications(request.user!.sub, input.action, input.ids);
   });
 
   // PATCH /users/me/notifications/:id/read
