@@ -25,6 +25,7 @@ import accountRoutes from './routes/account';
 import giftRoutes from './routes/gifts';
 import merchantRoutes from './routes/merchants';
 import vouchWsRoutes from './routes/vouch/websocket';
+import walletRoutes from './routes/wallet';
 
 export async function buildApp() {
   // Use pino-pretty for readable dev logs; fall back to plain JSON if not available.
@@ -145,6 +146,7 @@ export async function buildApp() {
   await app.register(organizerRoutes, { prefix: '/organizers' });
   await app.register(eventRoutes, { prefix: '/events' });
   await app.register(ticketRoutes, { prefix: '/tickets' });
+  await app.register(walletRoutes, { prefix: '/wallet' });
   await app.register(marketplaceRoutes, { prefix: '/marketplace' });
   await app.register(paymentRoutes, { prefix: '/payments' });
   await app.register(tonRoutes, { prefix: '/ton' });
