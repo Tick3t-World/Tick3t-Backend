@@ -5,7 +5,7 @@ import prisma from '../src/lib/prisma';
 import { listMarketplace, getListing, cancelListing, createListing, initiateOfferPayment, listMyMarketplaceOffers, makeOffer, rejectOffer } from '../src/services/marketplace.service';
 import { beginSmileResaleCheckout, listSmileResaleCheckouts, refreshSmileResaleCheckout, respondToSmileResaleOffer } from '../src/services/smile-resale-checkout.service';
 import { smileSandboxReturnUrls } from '../src/services/smile-ticket-checkout.service';
-import { transferTicket } from '../src/services/ticket.service';
+import { getUserVault, transferTicket } from '../src/services/ticket.service';
 import type { SmilePayGateway } from '../src/lib/smilepay';
 
 test('sandbox resale holds a single listing and rotates admission only after payment', async () => {
@@ -56,9 +56,17 @@ test('sandbox resale holds a single listing and rotates admission only after pay
     assert.equal(catalog.listings[0].sellerVerified, true);
     assert.equal((await getListing(listing.id)).sellerVerified, true);
     assert.equal((await listMarketplace({ category: 'music', search: suffix })).listings.length, 0);
+    const vaultListing = async () => (await getUserVault(seller.id, {})).tickets[0].listing;
+    assert.equal((await vaultListing())?.status, 'active');
+    const stale = await makeOffer(listing.id, buyer.id, { offerAmount: 10 });
     await prisma.marketplaceListing.update({ where: { id: listing.id }, data: { expiresAt: new Date(Date.now() - 1000) } });
     await assert.rejects(getListing(listing.id), { statusCode: 404 });
-    await prisma.marketplaceListing.update({ where: { id: listing.id }, data: { expiresAt: null } });
+    assert.equal(await vaultListing(), null);
+    assert.equal((await listMyMarketplaceOffers(buyer.id)).find(row => row.id === stale.id)?.status, 'expired');
+    await assert.rejects(createListing(seller.id, { ticketId: ticket.id, askingPrice: 12.5, expiresAt: new Date(0).toISOString() }), /future/);
+    await createListing(seller.id, { ticketId: ticket.id, askingPrice: 12.5 });
+    assert.equal((await prisma.marketplaceOffer.findUniqueOrThrow({ where: { id: stale.id } })).status, 'rejected');
+    assert.equal((await vaultListing())?.status, 'active');
     await assert.rejects(beginSmileResaleCheckout(seller.id, input, gateway, urls), /no longer available/);
     await assert.rejects(beginSmileResaleCheckout(buyer.id, { ...input, priceMinor: 1000 }, gateway, urls), /no longer available/);
     const attempts = await Promise.all([
@@ -70,9 +78,13 @@ test('sandbox resale holds a single listing and rotates admission only after pay
     assert.equal((await listSmileResaleCheckouts(buyer.id)).length, 1);
     assert.deepEqual(await listSmileResaleCheckouts(other.id), []);
     await assert.rejects(beginSmileResaleCheckout(other.id, input, gateway, urls), /no longer available/);
+    await prisma.marketplaceListing.update({ where: { id: listing.id }, data: { expiresAt: new Date(0) } });
+    assert.equal((await vaultListing())?.status, 'reserved');
+    await assert.rejects(createListing(seller.id, { ticketId: ticket.id, askingPrice: 13 }), /reserved/);
     await assert.rejects(cancelListing(listing.id, seller.id), /cannot be cancelled/);
     await assert.rejects(transferTicket(ticket.id, seller.id, other.email), /Cancel your marketplace listing/);
 
+    await prisma.marketplaceListing.update({ where: { id: listing.id }, data: { expiresAt: null } });
     const check = () => refreshSmileResaleCheckout({ paymentId: attempts[0].paymentId }, gateway);
     assert.equal((await check())?.status, 'pending');
     state = 'failed';
@@ -160,5 +172,47 @@ test('sandbox resale holds a single listing and rotates admission only after pay
     await prisma.event.delete({ where: { id: event.id } });
     await prisma.user.deleteMany({ where: { id: { in: [seller.id, buyer.id, other.id] } } });
     await prisma.$disconnect();
+  }
+});
+
+test('expired listings allow gifting and serialize competing relists without exposing a replacement ticket', async () => {
+  const suffix = randomUUID();
+  const owner = await prisma.user.create({ data: { email: suffix + '@example.test',
+    organizerProfile: { create: { businessName: 'Expiry test' } } } });
+  const recipient = await prisma.user.create({ data: { email: 'recipient-' + suffix + '@example.test' } });
+  const event = await prisma.event.create({ data: { organizerId: owner.id, eventCode: suffix.slice(0, 6),
+    title: suffix, startsAt: new Date(Date.now() + 3600000), totalCapacity: 2, status: 'published' } });
+  try {
+    const tier = await prisma.ticketTier.create({ data: {
+      eventId: event.id, name: 'General', price: 10, totalSupply: 2, remainingSupply: 0,
+    } });
+    for (const race of [false, true]) {
+      const ticket = await prisma.ticket.create({ data: {
+        eventId: event.id, ticketTierId: tier.id, ownerId: owner.id, purchaserId: owner.id,
+        qrCodeSecret: randomUUID(), originalPrice: 10, purchasePrice: 10,
+      } });
+      const input = { ticketId: ticket.id, askingPrice: 12 };
+      const listing = await createListing(owner.id, input);
+      await prisma.marketplaceListing.update({ where: { id: listing.id }, data: { expiresAt: new Date(0) } });
+      const attempts = await Promise.allSettled([
+        transferTicket(ticket.id, owner.id, recipient.email),
+        ...(race ? [createListing(owner.id, input)] : []),
+      ]);
+      assert.equal(attempts.filter(row => row.status === 'fulfilled').length, 1);
+      const gifted = attempts[0].status === 'fulfilled';
+      const stored = await prisma.marketplaceListing.findUniqueOrThrow({ where: { id: listing.id } });
+      assert.equal(stored.status, gifted ? 'expired' : 'active');
+      const original = await prisma.ticket.findUniqueOrThrow({ where: { id: ticket.id } });
+      assert.equal(original.status, gifted ? 'transferred' : 'valid');
+    }
+    const incoming = await getUserVault(recipient.id, {});
+    assert.ok(incoming.tickets.length >= 1);
+    assert.ok(incoming.tickets.every(ticket => ticket.listing === null));
+  } finally {
+    await prisma.marketplaceListing.deleteMany({ where: { ticket: { eventId: event.id } } });
+    await prisma.ticketTransfer.deleteMany({ where: { ticket: { eventId: event.id } } });
+    await prisma.ticket.deleteMany({ where: { eventId: event.id } });
+    await prisma.event.delete({ where: { id: event.id } });
+    await prisma.user.deleteMany({ where: { id: { in: [owner.id, recipient.id] } } });
   }
 });

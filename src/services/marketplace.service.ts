@@ -1,3 +1,4 @@
+import { expireActiveListing, openListingWindow } from '../lib/listing-window';
 import { latestAcquisition, assertTransferOpen } from '../lib/transfer-window';
 import { generateQrSecret } from '../lib/qrcode';
 import { randomBytes } from 'crypto';
@@ -126,6 +127,12 @@ export async function createListing(userId: string, input: {
       throw Object.assign(new Error('Cannot list tickets for past events'), { statusCode: 400 });
     }
 
+    const now = new Date();
+    if (input.expiresAt && !(new Date(input.expiresAt) > now)) {
+      throw Object.assign(new Error('Listing expiry must be in the future'), { statusCode: 400 });
+    }
+    await expireActiveListing(tx, ticket.id, now);
+
     // Block relisting when a payment or accepted offer is in-flight.
     // 'active' = already listed; 'reserved' = payment initiated or offer accepted.
     const existing = await tx.marketplaceListing.findUnique({ where: { ticketId: input.ticketId } });
@@ -178,7 +185,7 @@ export async function cancelListing(listingId: string, userId: string) {
 
   await prisma.$transaction(async tx => {
     const cancelled = await tx.marketplaceListing.updateMany({
-      where: { id: listingId, sellerId: userId, status: 'active' },
+      where: { id: listingId, sellerId: userId, status: 'active', listedAt: listing.listedAt },
       data: { status: 'cancelled' },
     });
     if (!cancelled.count) {
@@ -246,7 +253,8 @@ export async function initiateResalePurchase(opts: {
   // This prevents concurrent buyers and seller relisting during the payment window.
   // Uses updateMany(WHERE status=active) as a conditional claim.
   const reserved = await prisma.marketplaceListing.updateMany({
-    where: { id: opts.listingId, status: 'active' },
+    where: { id: opts.listingId, status: 'active', sellerId: listing.sellerId,
+      listedAt: listing.listedAt, askingPrice: listing.askingPrice, ...openListingWindow(new Date()) },
     data: { status: 'reserved' },
   });
   if (reserved.count === 0) {
@@ -454,6 +462,8 @@ export async function listMyMarketplaceOffers(userId: string) {
     const { ticket } = listing;
     const received = offer.sellerId === userId;
     const current = listing.sellerId === offer.sellerId && offer.createdAt >= listing.listedAt;
+    const expired = !current || listing.status === 'expired' || ticket.event.startsAt <= now ||
+      ticket.event.status !== 'published' || (listing.expiresAt && listing.expiresAt <= now);
     const eligible = current && listing.currency === 'USD' && ticket.status === 'valid' &&
       ticket.ownerId === listing.sellerId && !ticket.tonNftAddress &&
       ticket.event.status === 'published' && ticket.event.startsAt > now &&
@@ -463,9 +473,9 @@ export async function listMyMarketplaceOffers(userId: string) {
     return {
       id: offer.id, listingId: listing.id, eventTitle: ticket.event.title, amount: offer.offerAmount.toFixed(2),
       currency: listing.currency, note: offer.note, direction: received ? 'received' : 'sent',
-      status: checkout?.payment.status === 'completed' ? 'paid' : checkout ? 'payment_pending' : offer.status,
+      status: checkout?.payment.status === 'completed' ? 'paid' : checkout ? 'payment_pending' : expired && offer.status === 'pending' ? 'expired' : offer.status,
       canAccept: received && eligible && listing.status === 'active' && offer.status === 'pending' && !!offer.buyer.emailVerifiedAt,
-      canReject: received && current && offer.status === 'pending',
+      canReject: received && !expired && offer.status === 'pending',
       canRelease: received && reserved && !checkout,
       canPay: !received && reserved && eligible && !checkout,
     };
@@ -496,7 +506,7 @@ export async function acceptOffer(offerId: string, sellerId: string, listingId?:
   // already sold/reserved by a concurrent request.
   await prisma.$transaction(async tx => {
     const reserved = await tx.marketplaceListing.updateMany({
-      where: { id: offer.listingId, sellerId, status: 'active', listedAt: { lte: offer.createdAt } },
+      where: { id: offer.listingId, sellerId, status: 'active', listedAt: { lte: offer.createdAt }, ...openListingWindow(new Date()) },
       data: { status: 'reserved' },
     });
     if (!reserved.count) throw Object.assign(new Error('Listing is no longer available'), { statusCode: 409 });
@@ -530,7 +540,7 @@ export async function initiateOfferPayment(opts: {
 }) {
   const offer = await prisma.marketplaceOffer.findUnique({
     where: { id: opts.offerId },
-    include: { listing: { include: { ticket: { include: { event: { select: { title: true } } } } } } },
+    include: { listing: { include: { ticket: { include: { event: { select: { title: true, startsAt: true, status: true } } } } } } },
   });
 
   if (!offer) throw Object.assign(new Error('Offer not found'), { statusCode: 404 });
@@ -539,6 +549,13 @@ export async function initiateOfferPayment(opts: {
   if (offer.status !== 'accepted') throw Object.assign(new Error('Offer is not in accepted state'), { statusCode: 400 });
   // Listing must be 'reserved' (set by acceptOffer)
   if (offer.listing.status !== 'reserved') throw Object.assign(new Error('Listing is not reserved for this offer'), { statusCode: 400 });
+
+  const now = new Date();
+  if ((offer.listing.expiresAt && offer.listing.expiresAt <= now) ||
+      offer.listing.ticket.event.startsAt <= now || offer.listing.ticket.event.status !== 'published' ||
+      offer.createdAt < offer.listing.listedAt || offer.listing.ticket.ownerId !== offer.sellerId) {
+    throw Object.assign(new Error('Offer is no longer available'), { statusCode: 409 });
+  }
 
   // Idempotency guard: if there is already a pending payment for this offer,
   // return it instead of creating a new one and making a second PayNow charge.

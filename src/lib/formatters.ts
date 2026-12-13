@@ -190,7 +190,11 @@ export function formatPurchasedTicket(t: any) {
     vaultStatus: status,
 
     // Listing info (if on marketplace)
-    listing: t.listing ?? null,
+    listing: t.listing && t.listing.sellerId === t.ownerId &&
+      (t.listing.status === 'reserved' || (t.listing.status === 'active' && status === 'upcoming' &&
+        event.status === 'published' && (!t.listing.expiresAt || t.listing.expiresAt > now)))
+      ? { id: t.listing.id, status: t.listing.status, askingPrice: Number(t.listing.askingPrice),
+          expiresAt: t.listing.expiresAt ?? null } : null,
   };
 }
 
@@ -212,6 +216,7 @@ export function formatMarketplaceListing(l: any) {
     status: l.status,
     createdAt: l.listedAt,
     expiresAt: l.expiresAt ?? null,
+    eventStartsAt: event.startsAt ?? null,
 
     // Denormalized event info — Tick3t mobile: MarketplaceListing
     eventId: ticket.eventId ?? event.id ?? null,
