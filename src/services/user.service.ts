@@ -21,10 +21,30 @@ export async function updateProfile(userId: string, input: {
   notificationPreferences?: Record<string, boolean>;
   socialHandles?: Record<string, string>;
   primarySocial?: string | null;
+  socialChange?: { platform: 'instagram' | 'twitter'; handle: string | null };
 }) {
-  return prisma.profile.update({
-    where: { id: userId },
-    data: input,
+  const { socialChange, socialHandles, primarySocial, ...data } = input;
+  const where = { id: userId };
+  if (!socialChange && !socialHandles && primarySocial === undefined) {
+    return prisma.profile.update({ where, data });
+  }
+
+  // Serialize edits from different devices before merging a single platform.
+  return prisma.$transaction(async tx => {
+    await tx.$queryRaw`SELECT id FROM profiles WHERE id = ${userId} FOR UPDATE`;
+    const current = await tx.profile.findUniqueOrThrow({ where });
+    const handles = { ...(socialHandles ?? current.socialHandles as Record<string, string>) };
+    if (socialChange) {
+      if (socialChange.handle === null) delete handles[socialChange.platform];
+      else handles[socialChange.platform] = socialChange.handle;
+    }
+    if (primarySocial && !handles[primarySocial]) {
+      throw Object.assign(new Error('Save the handle before choosing it as primary'), { statusCode: 409 });
+    }
+    const selected = primarySocial === undefined ? current.primarySocial : primarySocial;
+    return tx.profile.update({
+      where, data: { ...data, socialHandles: handles, primarySocial: selected && handles[selected] ? selected : null },
+    });
   });
 }
 

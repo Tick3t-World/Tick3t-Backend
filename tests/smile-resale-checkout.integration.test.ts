@@ -54,6 +54,8 @@ test('sandbox resale holds a single listing and rotates admission only after pay
     const catalog = await listMarketplace({ category: 'sports', search: suffix });
     assert.equal(catalog.listings.length, 1);
     assert.equal(catalog.listings[0].sellerVerified, true);
+    assert.deepEqual(catalog.listings[0].resaleEstimate, { platformFeeAmount: 0.63, recipientAmount: 11.87 });
+    assert.deepEqual((await getListing(listing.id)).resaleEstimate, catalog.listings[0].resaleEstimate);
     assert.equal((await getListing(listing.id)).sellerVerified, true);
     assert.equal((await listMarketplace({ category: 'music', search: suffix })).listings.length, 0);
     const vaultListing = async () => (await getUserVault(seller.id, {})).tickets[0].listing;

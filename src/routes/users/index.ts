@@ -16,6 +16,8 @@ export default async function userRoutes(fastify: FastifyInstance) {
 
   // PATCH /users/me
   fastify.patch('/me', async (request, reply) => {
+    const instagram = z.string().regex(/^[a-zA-Z0-9_.]{1,30}$/);
+    const twitter = z.string().regex(/^[a-zA-Z0-9_]{1,15}$/);
     const schema = z.object({
       displayName: z.string().min(2).max(80).optional(),
       bio: z.string().max(500).optional(),
@@ -23,13 +25,15 @@ export default async function userRoutes(fastify: FastifyInstance) {
       tonWalletAddress: z.string().max(90).optional(),
       bannerUrl: z.null().optional(),
       notificationPreferences: z.object({ events: z.boolean(), resale: z.boolean(), transfers: z.boolean(), marketing: z.boolean() }).optional(),
-      socialHandles: z.object({
-        instagram: z.string().regex(/^[a-zA-Z0-9_.]{1,30}$/).optional(),
-        twitter: z.string().regex(/^[a-zA-Z0-9_]{1,15}$/).optional(),
-      }).strict().optional(),
+      socialHandles: z.object({ instagram: instagram.optional(), twitter: twitter.optional() }).strict().optional(),
+      socialChange: z.discriminatedUnion('platform', [
+        z.object({ platform: z.literal('instagram'), handle: instagram.nullable() }).strict(),
+        z.object({ platform: z.literal('twitter'), handle: twitter.nullable() }).strict(),
+      ]).optional(),
       primarySocial: z.enum(['instagram', 'twitter']).nullable().optional(),
     });
     const input = schema.parse(request.body);
+    if (input.socialChange && input.socialHandles) return reply.code(400).send({ error: 'Choose one social update format' });
     return userService.updateProfile(request.user!.sub, input);
   });
 

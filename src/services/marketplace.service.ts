@@ -73,7 +73,7 @@ export async function listMarketplace(filters: {
   ]);
 
   return {
-    listings: listings.map(formatMarketplaceListing),
+    listings: listings.map(formatMarketplaceListing).map(withResaleEstimate),
     pagination: { page, limit, total, totalPages: Math.ceil(total / limit) },
   };
 }
@@ -101,10 +101,25 @@ export async function getListing(listingId: string) {
     throw Object.assign(new Error('Listing not found'), { statusCode: 404 });
   }
 
-  return formatMarketplaceListing(listing);
+  return withResaleEstimate(formatMarketplaceListing(listing));
+}
+
+function withResaleEstimate(listing: ReturnType<typeof formatMarketplaceListing>) {
+  return {
+    ...listing,
+    resaleEstimate: listing.currency === 'USD' ? calculateFeeBreakdown(listing.resalePrice) : null,
+  };
 }
 
 // ─── Create listing ───────────────────────────────────────────────────────────
+
+export function previewResale(askingPrice: number) {
+  if (!Number.isFinite(askingPrice) || askingPrice <= 0 || askingPrice > 99999999.99 ||
+      Number(askingPrice.toFixed(2)) !== askingPrice) {
+    throw Object.assign(new Error('Enter a positive USD price with up to two decimal places'), { statusCode: 400 });
+  }
+  return { currency: 'USD', askingPrice, ...calculateFeeBreakdown(askingPrice) };
+}
 
 export async function createListing(userId: string, input: {
   ticketId: string;
@@ -112,6 +127,7 @@ export async function createListing(userId: string, input: {
   description?: string;
   expiresAt?: string;
 }) {
+  previewResale(input.askingPrice);
   return prisma.$transaction(async tx => {
     await tx.$queryRaw`SELECT id FROM tickets WHERE id = ${input.ticketId} FOR UPDATE`;
     const ticket = await tx.ticket.findUnique({

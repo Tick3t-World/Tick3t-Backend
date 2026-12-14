@@ -1,6 +1,6 @@
 # Tick3t central backend migration
 
-Updated 13 December 2026. The code is in three draft PRs. Production cutover and verification are outstanding.
+Updated 14 December 2026. The code is in three draft PRs. Production cutover and verification are outstanding.
 
 ## Resume in a new chat
 
@@ -9,8 +9,8 @@ Updated 13 December 2026. The code is in three draft PRs. Production cutover and
 | Repository | Review | Checkpoint |
 | --- | --- | --- |
 | Tick3t-Backend | [#9](https://github.com/Tick3t-World/Tick3t-Backend/pull/9) | TON changes are in [ce750da](https://github.com/Tick3t-World/Tick3t-Backend/commit/ce750da3558733e4eafc81173e39fd73917ebb44). The wallet and organiser code landed in [407fd89](https://github.com/Tick3t-World/Tick3t-Backend/commit/407fd89fc78f126184d86bd22fdaad04c653aa3e). |
-| tick3t-website | [#11](https://github.com/Tick3t-World/tick3t-website/pull/11) | [a8b0472](https://github.com/Tick3t-World/tick3t-website/commit/a8b047283fb70d0a626421c9509f3d1a5fe84667) |
-| Tick3t-App | [#5](https://github.com/Tick3t-World/Tick3t-App/pull/5) | [dc74b04](https://github.com/Tick3t-World/Tick3t-App/commit/dc74b048dfe80e17183afa9fe3b1f36ce56eea68) |
+| tick3t-website | [#11](https://github.com/Tick3t-World/tick3t-website/pull/11) | [6292ace](https://github.com/Tick3t-World/tick3t-website/commit/6292acec45c861c5becaac40f5ba4d0c4d6995b7) |
+| Tick3t-App | [#5](https://github.com/Tick3t-World/Tick3t-App/pull/5) | [1535b44](https://github.com/Tick3t-World/Tick3t-App/commit/1535b444b94132efd58e64ab6066e2f55b467d52) |
 
 All three use `codex/central-backend-cutover` based on `codex/integration-readiness`. Check the base PRs and intervening changes before merging. Fetch current GitHub heads even if local clones exist. Compare Git trees if commit metadata differs. Preserve concurrent work and push fast-forward updates only. The user authorised continuing review work. No production deployment, real payments or transfers were performed in this checkpoint.
 
@@ -67,9 +67,16 @@ All three use `codex/central-backend-cutover` based on `codex/integration-readin
 - Local Chromium, API and PostgreSQL verified a desktop dismissal and a separate read followed by a narrow-screen reload. The dismissed row stayed gone and the remaining alert stayed read. Backend tests cover muted categories, account isolation, retry and concurrent arrivals. Check cross-device convergence in staging.
 - Mobile profile reads social handles via /users/me and follows via /users/me/following. Handles are user-entered profile fields and cannot establish partner identity or admission rights.
 
+## Profile and resale checkpoint
+
+- Deploy the API before the updated clients. No extra schema change after migration 46. Both clients read GET /users/me and PATCH a single socialChange containing platform and handle. A null handle removes it. Setting primarySocial requires a saved handle. PostgreSQL serializes edits to protect concurrent changes across platforms. The legacy socialHandles payload still replaces the whole set, so upgrade old clients. Instagram and X fields are self-reported and provide no evidence of ownership for admission.
+- Desktop and narrow web settings support profile handles, primary selection and retry. Mobile refreshes on opening settings, reflects the saved role and app version and avoids fabricated NFT membership and Paynow claims. A failed settings fetch does not enable editing defaults. The local production web build in Chromium at 390px exercised adding both handles, setting a primary, dropping a successful PATCH response, reloading and deleting the primary without losing the other handle.
+- POST /marketplace/resale-preview returns USD platform fee and estimated proceeds using the payout service. Both listing routes enforce a positive Decimal(10,2) price. Mobile no longer imposes a separate 50 percent minimum or invents a listing price. Seller Vault estimates use resaleEstimate from the marketplace response and show unavailable on missing or inconsistent amounts. Removed the unused mobile seed hydration and client balance arithmetic. Local web and API testing created a $4.20 listing against a $10 test tier after showing $0.21 fee and $3.99 estimated proceeds. No payment or settlement occurred. The estimate assumes a sale at asking price under the current platform fee. A future organiser royalty must be reflected in both estimates and settlement.
+- All 56 backend tests, 16 mobile context tests and three web pricing tests passed. Type checks, backend and Vite builds and Expo Android, iOS and web exports passed locally. Run staging device checks before release. Verify social edits from two devices, fee review and cancellation errors.
+
 ## Next work in order
 
-- [ ] Audit reachable profile and social screens for locally generated outcomes and fabricated metrics. Keep username work deferred. Verify mobile support, payout retry and account switching against an isolated staging backend. Check admin reconciliation for payouts which may have been broadcast before a failure was reported.
+- [ ] Fix silent initial fetch failures in web FollowContext and mobile AppContext for following, saved events and waitlists. Test failed reads, retry and account switching without showing empty lists as confirmed state. Check marketplace offer suggestions for small amounts and backend price precision. Keep username work deferred. Verify mobile support, payout retry and account switching against an isolated staging backend. Check admin reconciliation for payouts which may have been broadcast before a failure was reported.
 - [ ] Verify Cloudinary success on staging, legacy inline images, abandoned uploads, edited event dates and ticket artwork over the real web proxy. Keep buyer QR and event details authoritative. Test mobile retry and background resume.
 - [ ] Implement outstanding organiser capabilities before exposing controls again. Old drafts may contain batch generation, incremental releases, biometric or geographic checks, multisig, Merkle proofs, royalty rates, rewards or VIP early access. The prior UI did not enforce them. Only on-demand issuance, account limits, transfer cooldowns and configured admission checks are offered here. Confirm royalty and payout rules before real settlement.
 - [ ] Trace every reachable web and mobile screen against the backend, including empty, offline, signed-out and failed-request states. Record route, endpoint and evidence. Inspect static numbers, fallback images, local feature state, seed scripts and build outputs. A keyword scan alone cannot certify production. Keep username work out of scope.
@@ -83,7 +90,7 @@ All three use `codex/central-backend-cutover` based on `codex/integration-readin
 
 This checkpoint ran locally with Node 24. Use Node 22 or later, installed workspace dependencies and disposable PostgreSQL. Set NODE_ENV=test, SESSION_SECRET to a test-only value and DATABASE_URL to the isolated database. Never run integration tests against production.
 
-- Backend root ran `npm run db:generate`, `npm run db:migrate`, `npm run typecheck`, `npm run build` and `node --import tsx --test --test-force-exit tests/*.test.ts`. All 54 tests passed on a fresh database. Apple used fixture certificates. Google used local RSA signing and a test transport. No provider or on-chain transaction was attempted.
+- Backend root ran `npm run db:generate`, `npm run db:migrate`, `npm run typecheck`, `npm run build` and `node --import tsx --test --test-force-exit tests/*.test.ts`. All 56 tests passed on a fresh database. Apple used fixture certificates. Google used local RSA signing and a test transport. No provider or on-chain transaction was attempted.
 - Web root ran `node_modules/.bin/tsc -p artifacts/tick3rt/tsconfig.json --noEmit`. In `artifacts/tick3rt` run `node_modules/.bin/vite build --config vite.config.ts`. Both passed with a bundle size warning. Three pricing tests passed with `node --test src/lib/eventPricing.test.mjs` from artifacts/tick3rt. Check GitHub separately since the draft had no web workflow run.
 - Mobile root ran `node_modules/.bin/tsc -p artifacts/tick3t/tsconfig.json --noEmit`. In `artifacts/tick3t` run `node --test context/*.test.mjs` and `CI=1 node_modules/.bin/expo export --platform android --output-dir /tmp/tick3t-android`. Sixteen tests passed. The latest export used --platform all and produced Android, iOS and web bundles.
 

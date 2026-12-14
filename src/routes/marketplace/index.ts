@@ -30,6 +30,11 @@ export default async function marketplaceRoutes(fastify: FastifyInstance) {
     return marketplaceService.getListing(listingId);
   });
 
+  fastify.post('/resale-preview', { preHandler: authenticate }, async request => {
+    const { askingPrice } = z.object({ askingPrice: z.number() }).strict().parse(request.body);
+    return marketplaceService.previewResale(askingPrice);
+  });
+
   // POST /marketplace/listings — create a listing directly (Tick3t mobile: addMarketplaceListing)
   // Accepts { ticketId, askingPrice, description?, expiresAt? }
   // This is a convenience alias for POST /tickets/:id/list used by the mobile app.
