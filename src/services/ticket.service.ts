@@ -1,4 +1,7 @@
-import { randomBytes } from 'crypto';
+import { expireActiveListing } from '../lib/listing-window';
+import { latestAcquisition, assertTransferOpen, transferUnlock } from '../lib/transfer-window';
+import { onSale } from '../lib/sale-window';
+import { createHash, randomBytes } from 'crypto';
 import prisma from '../lib/prisma';
 import { generateQrSecret, signQrPayload, generateQrDataUrl } from '../lib/qrcode';
 import { dispatchEmail, dispatchTonMint } from '../lib/queue';
@@ -34,9 +37,13 @@ export async function getUserVault(userId: string, filters: {
       take: Math.min(limit, 100),
       orderBy: { createdAt: 'desc' },
       include: {
-        event: { select: { id: true, title: true, startsAt: true, locationCity: true, coverImageUrl: true, venueName: true } },
-        ticketTier: { select: { name: true, tierType: true, price: true, perksJson: true } },
-        listing: { select: { id: true, askingPrice: true, status: true } },
+        transfersFrom: latestAcquisition,
+        event: { select: {
+          organizer: { select: { businessName: true } },
+          ticketDesign: { select: { eventId: true } },
+          status: true, settings: true, id: true, title: true, startsAt: true, locationCity: true, coverImageUrl: true, venueName: true } },
+        ticketTier: { select: { name: true, tierType: true, price: true, currency: true, perksJson: true } },
+        listing: { select: { id: true, askingPrice: true, status: true, expiresAt: true, sellerId: true } },
         owner: { include: { profile: { select: { displayName: true, avatarUrl: true } } } },
       },
     }),
@@ -44,7 +51,7 @@ export async function getUserVault(userId: string, filters: {
   ]);
 
   return {
-    tickets: tickets.map(formatPurchasedTicket),
+    tickets: tickets.map(ticket => ({ ...formatPurchasedTicket(ticket), transferUnlockAt: transferUnlock(ticket) })),
     pagination: { page, limit, total, totalPages: Math.ceil(total / limit) },
     stats: await getVaultStats(userId),
   };
@@ -90,6 +97,9 @@ export async function getTicketQr(ticketId: string, userId: string) {
   if (ticket.ownerId !== userId) throw Object.assign(new Error('Forbidden'), { statusCode: 403 });
   if (ticket.status !== 'valid') throw Object.assign(new Error('Ticket is not valid'), { statusCode: 400 });
 
+  if (ticket.event.status !== 'published' || (ticket.event.endsAt && ticket.event.endsAt <= new Date())) {
+    throw Object.assign(new Error('Admission is unavailable for this event'), { statusCode: 409 });
+  }
   const payload = signQrPayload(ticket.qrCodeSecret);
   const dataUrl = await generateQrDataUrl(payload);
 
@@ -157,47 +167,62 @@ export async function issueTickets(opts: {
   return tickets;
 }
 
-// Shared transactional primitive for future gift-funded checkout.
-// Caller owns payment validation and post-commit notifications.
-export async function issueTicketsInTransaction(tx: Prisma.TransactionClient, opts: {
-  eventId: string; ticketTierId: string; purchaserId: string; quantity: number; purchasePrice: number;
-}, originalPrice: Prisma.Decimal) {
-  if (!Number.isInteger(opts.quantity) || opts.quantity < 1 || opts.quantity > 10) throw new Error('Invalid ticket quantity');
-    // Atomically claim supply: only decrement if sufficient stock still exists.
-    // This prevents overselling when concurrent payments complete simultaneously.
-    const claimed = await tx.ticketTier.updateMany({
-      where: {
-        id: opts.ticketTierId,
-        eventId: opts.eventId,
-        remainingSupply: { gte: opts.quantity },
+type TicketIssuance = {
+  eventId: string; ticketTierId: string; purchaserId: string; quantity: number;
+  purchasePrice: number | Prisma.Decimal;
+};
+
+export async function reserveTicketStock(tx: Prisma.TransactionClient, eventId: string, ticketTierId: string, quantity: number) {
+  if (!Number.isInteger(quantity) || quantity < 1 || quantity > 10) throw new Error('Invalid ticket quantity');
+  const claimed = await tx.ticketTier.updateMany({
+    where: { id: ticketTierId, eventId, remainingSupply: { gte: quantity } },
+    data: { remainingSupply: { decrement: quantity } },
+  });
+  if (!claimed.count) {
+    throw Object.assign(new Error('Ticket supply exhausted — not enough remaining'), { statusCode: 409 });
+  }
+}
+
+// Caller has already decremented stock for a persisted checkout in this database.
+export async function issueReservedTickets(tx: Prisma.TransactionClient, order: TicketIssuance, originalPrice: Prisma.Decimal) {
+  const tickets = [];
+  for (let i = 0; i < order.quantity; i++) {
+    tickets.push(await tx.ticket.create({
+      data: {
+        eventId: order.eventId,
+        ticketTierId: order.ticketTierId,
+        ownerId: order.purchaserId,
+        purchaserId: order.purchaserId,
+        category: 'concert',
+        qrCodeSecret: generateQrSecret(randomBytes(8).toString('hex')),
+        purchasePrice: order.purchasePrice,
+        originalPrice,
       },
-      data: { remainingSupply: { decrement: opts.quantity } },
-    });
+    }));
+  }
+  return tickets;
+}
 
-    if (claimed.count === 0) {
-      throw Object.assign(new Error('Ticket supply exhausted — not enough remaining'), { statusCode: 409 });
-    }
+export async function issueTicketsInTransaction(tx: Prisma.TransactionClient, order: TicketIssuance, originalPrice: Prisma.Decimal) {
+  await reserveTicketStock(tx, order.eventId, order.ticketTierId, order.quantity);
+  return issueReservedTickets(tx, order, originalPrice);
+}
 
-    // Create tickets
-    const created = [];
-    for (let i = 0; i < opts.quantity; i++) {
-      const qrCodeSecret = generateQrSecret(randomBytes(8).toString('hex'));
-      const ticket = await tx.ticket.create({
-        data: {
-          eventId: opts.eventId,
-          ticketTierId: opts.ticketTierId,
-          ownerId: opts.purchaserId,
-          purchaserId: opts.purchaserId,
-          category: 'concert',
-          qrCodeSecret,
-          purchasePrice: opts.purchasePrice,
-          originalPrice,
-        },
-      });
-      created.push(ticket);
-    }
-    return created;
-
+export async function enforceTicketAccountLimit(tx: Prisma.TransactionClient, event: { id: string; settings: Prisma.JsonValue }, userId: string, quantity: number) {
+  const settings = event.settings as { purchaseLimitPerAccount?: number } | null;
+  const limit = settings?.purchaseLimitPerAccount;
+  if (typeof limit !== 'number' || !Number.isInteger(limit) || limit <= 0) return;
+  // A gift creates a replacement with the same purchaser. Count the current credential once.
+  const [purchased, reserved] = await Promise.all([
+    tx.ticket.count({ where: { eventId: event.id, purchaserId: userId, status: { in: ['valid', 'used'] } } }),
+    tx.smileTicketCheckout.aggregate({
+      where: { eventId: event.id, releasedAt: null, payment: { userId, status: 'pending' } },
+      _sum: { quantity: true },
+    }),
+  ]);
+  if (purchased + (reserved._sum.quantity ?? 0) + quantity > limit) {
+    throw Object.assign(new Error('Ticket limit reached for this event'), { statusCode: 409 });
+  }
 }
 
 // ─── Transfer ticket ──────────────────────────────────────────────────────────
@@ -206,7 +231,7 @@ export async function transferTicket(ticketId: string, fromUserId: string, toEma
   await prisma.$transaction(async tx => {
     // Serialize changes to the same admission credential with marketplace listing.
     await tx.$queryRaw`SELECT id FROM tickets WHERE id = ${ticketId} FOR UPDATE`;
-    const ticket = await tx.ticket.findUnique({ where: { id: ticketId }, include: { listing: true } });
+    const ticket = await tx.ticket.findUnique({ where: { id: ticketId }, include: { transfersFrom: latestAcquisition, event: { select: { settings: true, status: true, startsAt: true } } } });
     if (!ticket) throw Object.assign(new Error('Ticket not found'), { statusCode: 404 });
     if (ticket.ownerId !== fromUserId) throw Object.assign(new Error('Forbidden'), { statusCode: 403 });
     if (ticket.status !== 'valid') throw Object.assign(new Error('Ticket cannot be transferred'), { statusCode: 400 });
@@ -214,7 +239,14 @@ export async function transferTicket(ticketId: string, fromUserId: string, toEma
       throw Object.assign(new Error('This ticket requires an on-chain transfer'), { statusCode: 409 });
     }
 
-    if (ticket.listing?.status === 'reserved' || ticket.listing?.status === 'active') {
+    if (ticket.event.status !== 'published' || ticket.event.startsAt <= new Date()) {
+      throw Object.assign(new Error('This event no longer accepts transfers'), { statusCode: 409 });
+    }
+    assertTransferOpen(ticket);
+    await expireActiveListing(tx, ticketId, new Date());
+    if (await tx.marketplaceListing.findFirst({
+      where: { ticketId, status: { in: ['reserved', 'active'] } }, select: { id: true },
+    })) {
       throw Object.assign(new Error('Cancel your marketplace listing before transferring'), { statusCode: 409 });
     }
 
@@ -268,13 +300,65 @@ export async function getTicketNftMetadata(ticketId: string) {
   return {
     name: `${ticket.event.title} — ${ticket.ticketTier.name}`,
     description: ticket.event.description ?? `Ticket for ${ticket.event.title}`,
-    image: ticket.event.coverImageUrl ?? 'https://tick3t.co/placeholder-ticket.png',
+    ...(ticket.event.coverImageUrl && { image: ticket.event.coverImageUrl }),
     attributes: [
       { trait_type: 'Event', value: ticket.event.title },
       { trait_type: 'Tier', value: ticket.ticketTier.name },
       { trait_type: 'Date', value: ticket.event.startsAt.toISOString() },
-      { trait_type: 'Venue', value: ticket.event.venueName ?? 'TBD' },
-      { trait_type: 'Seat', value: ticket.seatInfo ?? 'General Admission' },
+      ...(ticket.event.venueName ? [{ trait_type: 'Venue', value: ticket.event.venueName }] : []),
+      ...(ticket.seatInfo ? [{ trait_type: 'Seat', value: ticket.seatInfo }] : []),
     ],
   };
+}
+
+export async function getTicketPurchaseStatus(eventId: string, userId: string) {
+  const [event, purchasedQuantity] = await Promise.all([
+    prisma.event.findFirst({ where: { id: eventId, status: 'published' }, include: { ticketTiers: true } }),
+    prisma.ticket.count({ where: { eventId, purchaserId: userId, status: { in: ['valid', 'used'] } } }),
+  ]);
+  if (!event) throw Object.assign(new Error('Event not found'), { statusCode: 404 });
+  const now = new Date();
+  return {
+    purchasedQuantity,
+    available: event.startsAt <= now ? 0 : event.ticketTiers.filter(tier => onSale(tier, now)).reduce((sum, tier) => sum + tier.remainingSupply, 0),
+  };
+}
+
+type FreeTicketClaim = { eventId: string; ticketTierId: string; userId: string; quantity: number; checkoutKey: string };
+
+export async function claimFreeTickets(claim: FreeTicketClaim) {
+  const { eventId, ticketTierId, userId, quantity, checkoutKey } = claim;
+  const paymentId = 'free_' + createHash('sha256').update(JSON.stringify([userId, eventId, checkoutKey])).digest('hex');
+  return prisma.$transaction(async tx => {
+    await tx.$queryRaw`SELECT id FROM events WHERE id = ${eventId} FOR UPDATE`;
+    const prior = await tx.payment.findUnique({ where: { id: paymentId } });
+    if (prior) {
+      const metadata = prior.metadataJson as { ticketTierId?: string; quantity?: number } | null;
+      if (metadata?.ticketTierId !== ticketTierId || metadata.quantity !== quantity) {
+        throw Object.assign(new Error('Checkout request changed'), { statusCode: 409 });
+      }
+      return { tickets: prior.ticketIdsJson };
+    }
+
+    const event = await tx.event.findFirst({ where: { id: eventId, status: 'published', startsAt: { gt: new Date() } } });
+    const tier = await tx.ticketTier.findFirst({ where: { id: ticketTierId, eventId } });
+    if (!event || !tier) throw Object.assign(new Error('Event or tier is unavailable'), { statusCode: 404 });
+    if (!tier.price.isZero()) throw Object.assign(new Error('This tier requires paid checkout'), { statusCode: 409 });
+    const now = new Date();
+    if ((tier.saleStartsAt && tier.saleStartsAt > now) || (tier.saleEndsAt && tier.saleEndsAt <= now)) {
+      throw Object.assign(new Error('This tier is outside its sale window'), { statusCode: 409 });
+    }
+
+    await enforceTicketAccountLimit(tx, event, userId, quantity);
+
+    const issued = await issueTicketsInTransaction(tx, { eventId, ticketTierId, purchaserId: userId, quantity, purchasePrice: 0 }, tier.price);
+    const tickets = issued.map(ticket => ticket.id);
+    await tx.payment.create({
+      data: {
+        id: paymentId, eventId, userId, amount: 0, currency: tier.currency, paymentMethod: 'free',
+        status: 'completed', metadataJson: { type: 'free_ticket_claim', ticketTierId, quantity }, ticketIdsJson: tickets,
+      },
+    });
+    return { tickets };
+  });
 }

@@ -2,28 +2,37 @@ import { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { authenticate, optionalAuthenticate } from '../../middleware/authenticate';
 import * as marketplaceService from '../../services/marketplace.service';
-import { formatMarketplaceListing } from '../../lib/formatters';
 
 export default async function marketplaceRoutes(fastify: FastifyInstance) {
   // GET /marketplace — public browse
   fastify.get('/', { preHandler: optionalAuthenticate }, async (request) => {
     const filters = z.object({
       search: z.string().optional(),
-      category: z.string().optional(),
+      category: z.enum(['music','sports','arts','tech','food','business','education','charity','other']).optional(),
       priceMin: z.coerce.number().optional(),
       priceMax: z.coerce.number().optional(),
       city: z.string().optional(),
       sortBy: z.enum(['date', 'price_asc', 'price_desc']).default('date'),
-      page: z.coerce.number().default(1),
-      limit: z.coerce.number().default(20),
+      page: z.coerce.number().int().positive().default(1),
+      limit: z.coerce.number().int().positive().max(100).default(20),
     }).parse(request.query);
     return marketplaceService.listMarketplace(filters);
+  });
+
+  fastify.get('/offers/mine', { preHandler: authenticate }, async (request, reply) => {
+    reply.header('Cache-Control', 'private, no-store');
+    return { offers: await marketplaceService.listMyMarketplaceOffers(request.user!.sub) };
   });
 
   // GET /marketplace/:listingId — public
   fastify.get('/:listingId', { preHandler: optionalAuthenticate }, async (request) => {
     const { listingId } = request.params as { listingId: string };
     return marketplaceService.getListing(listingId);
+  });
+
+  fastify.post('/resale-preview', { preHandler: authenticate }, async request => {
+    const { askingPrice } = z.object({ askingPrice: z.number() }).strict().parse(request.body);
+    return marketplaceService.previewResale(askingPrice);
   });
 
   // POST /marketplace/listings — create a listing directly (Tick3t mobile: addMarketplaceListing)
@@ -72,7 +81,7 @@ export default async function marketplaceRoutes(fastify: FastifyInstance) {
   fastify.post('/:listingId/offer', { preHandler: authenticate }, async (request, reply) => {
     const { listingId } = request.params as { listingId: string };
     const input = z.object({
-      offerAmount: z.number().positive(),
+      offerAmount: z.number().min(0.01).max(99_999_999.99).refine(amount => Math.round(amount * 100) / 100 === amount),
       note: z.string().max(300).optional(),
     }).parse(request.body);
     const offer = await marketplaceService.makeOffer(listingId, request.user!.sub, input);

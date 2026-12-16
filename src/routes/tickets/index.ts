@@ -1,6 +1,8 @@
 import { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { authenticate } from '../../middleware/authenticate';
+import { appleWalletAvailable, createAppleWalletLink } from '../../services/apple-wallet.service';
+import { googleWalletAvailable, createGoogleWalletLink } from '../../services/google-wallet.service';
 import * as ticketService from '../../services/ticket.service';
 
 export default async function ticketRoutes(fastify: FastifyInstance) {
@@ -19,9 +21,22 @@ export default async function ticketRoutes(fastify: FastifyInstance) {
   });
 
   // GET /tickets/:id/qr — get QR code for ticket
-  fastify.get('/:id/qr', async (request) => {
+  fastify.get('/:id/qr', async (request, reply) => {
     const { id } = request.params as { id: string };
-    return ticketService.getTicketQr(id, request.user!.sub);
+    reply.header('Cache-Control', 'private, no-store');
+    return { ...await ticketService.getTicketQr(id, request.user!.sub), appleWalletAvailable: appleWalletAvailable(), googleWalletAvailable: googleWalletAvailable() };
+  });
+
+  fastify.post('/:id/wallet/apple', { config: { rateLimit: { max: 8, timeWindow: '1 minute' } } }, async (request, reply) => {
+    const { id } = z.object({ id: z.string().min(1).max(128) }).parse(request.params);
+    reply.header('Cache-Control', 'private, no-store');
+    return createAppleWalletLink(id, request.user!.sub);
+  });
+
+  fastify.post('/:id/wallet/google', { config: { rateLimit: { max: 8, timeWindow: '1 minute' } } }, async (request, reply) => {
+    const { id } = z.object({ id: z.string().min(1).max(128) }).parse(request.params);
+    reply.header('Cache-Control', 'private, no-store');
+    return createGoogleWalletLink(id, request.user!.sub);
   });
 
   // POST /tickets/:id/list — list on marketplace
