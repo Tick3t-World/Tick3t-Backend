@@ -1,6 +1,6 @@
 # Tick3t central backend migration
 
-Updated 14 December 2026. The code is in three draft PRs. Production cutover and verification are outstanding.
+Updated 16 December 2026. The code is in three draft PRs. Production cutover and verification are outstanding.
 
 ## Resume in a new chat
 
@@ -9,8 +9,8 @@ Updated 14 December 2026. The code is in three draft PRs. Production cutover and
 | Repository | Review | Checkpoint |
 | --- | --- | --- |
 | Tick3t-Backend | [#9](https://github.com/Tick3t-World/Tick3t-Backend/pull/9) | TON changes are in [ce750da](https://github.com/Tick3t-World/Tick3t-Backend/commit/ce750da3558733e4eafc81173e39fd73917ebb44). The wallet and organiser code landed in [407fd89](https://github.com/Tick3t-World/Tick3t-Backend/commit/407fd89fc78f126184d86bd22fdaad04c653aa3e). |
-| tick3t-website | [#11](https://github.com/Tick3t-World/tick3t-website/pull/11) | [3fba781](https://github.com/Tick3t-World/tick3t-website/commit/3fba781708ccb4063501db099800ecb4803231c1) |
-| Tick3t-App | [#5](https://github.com/Tick3t-World/Tick3t-App/pull/5) | [3103de0](https://github.com/Tick3t-World/Tick3t-App/commit/3103de02693b7f61cf7a4e6d6459db17433fee5f) |
+| tick3t-website | [#11](https://github.com/Tick3t-World/tick3t-website/pull/11) | [4e43965](https://github.com/Tick3t-World/tick3t-website/commit/4e43965362427e88de310a95f1cedccf8f51691a) |
+| Tick3t-App | [#5](https://github.com/Tick3t-World/Tick3t-App/pull/5) | [aac4fea](https://github.com/Tick3t-World/Tick3t-App/commit/aac4fea1dc601e1bb6381f7e82332ee5982bfa0a) |
 
 All three use `codex/central-backend-cutover` based on `codex/integration-readiness`. Check the base PRs and intervening changes before merging. Fetch current GitHub heads even if local clones exist. Compare Git trees if commit metadata differs. Preserve concurrent work and push fast-forward updates only. The user authorised continuing review work. No production deployment, real payments or transfers were performed in this checkpoint.
 
@@ -80,11 +80,17 @@ All three use `codex/central-backend-cutover` based on `codex/integration-readin
 - The local production web build in Chromium at 390px used the API and disposable PostgreSQL. Interrupted all three initial reads and verified independent retry controls, followed an organizer, saved the event and joined the waitlist. Reload verified all three persisted. Removed all three and reloaded again to verify removal.
 - Mobile offer suggestions now round to cents and respect the server minimum and precision. All 18 context tests passed. Web and mobile type checks, three web pricing tests, Vite build and three Expo exports passed. Backend implementation through [54ddd27](https://github.com/Tick3t-World/Tick3t-Backend/commit/54ddd27eea6cbad4f38de527a7d3b0106b43006b) passed both GitHub workflows. This handover update changes documentation only.
 
+## Scheduled ticket releases and organizer accounting
+
+- Deploy the API changes before either client. This checkpoint needs no new database columns. Event responses expose saleStatus, activeCapacity and nextSaleAt. Test scheduled, open, sold_out and closed inventory. Publication, rescheduling and tier changes must respect event capacity and sale windows.
+- Web organizers can schedule ticket tiers. Web and mobile show release timing and availability. The web payout panel uses /organizers/me/revenue. Organizer analytics use completed organizer-credited USD payments and exclude resale checkouts. These figures do not prove provider settlement.
+- Local checks on restored PR source subsets passed with 23 backend tests on a disposable PostgreSQL schema, 5 web pricing tests, 18 mobile tests, backend build, client type checks, Vite build and Expo exports for iOS, Android and web. Browser at 390px with the local API and database verified scheduled sales, refresh to open and reload to closed. Repeat on full checkouts using locked dependencies and migration history before cutover. No physical device, live payment or production test in this pass.
+
 ## Next work in order
 
-- [ ] Trace the organizer event publication form and backend enforcement of ticket release and access rules. Audit remaining marketing and onboarding claims on reachable pages and assets in the production bundles. Check mobile account-list retries, account switching and persisted saves, follows and waitlist changes on a device. Keep username work deferred. Verify mobile support, payout retry and account switching against an isolated staging backend. Check admin reconciliation for payouts which may have been broadcast before a failure was reported.
+- [ ] Verify admission and access rules end to end, including Vouch offline and legacy organizer drafts. Test full organizer publication and rescheduling on staging. Audit remaining marketing and onboarding claims on reachable pages and assets in the production bundles. Check mobile account-list retries, account switching and persisted saves, follows and waitlist changes on a device. Keep username work deferred. Verify mobile support, payout retry and account switching against an isolated staging backend. Check admin reconciliation for payouts which may have been broadcast before a failure was reported.
 - [ ] Verify Cloudinary success on staging, legacy inline images, abandoned uploads, edited event dates and ticket artwork over the real web proxy. Keep buyer QR and event details authoritative. Test mobile retry and background resume.
-- [ ] Implement outstanding organiser capabilities before exposing controls again. Old drafts may contain batch generation, incremental releases, biometric or geographic checks, multisig, Merkle proofs, royalty rates, rewards or VIP early access. The prior UI did not enforce them. Only on-demand issuance, account limits, transfer cooldowns and configured admission checks are offered here. Confirm royalty and payout rules before real settlement.
+- [ ] Implement outstanding organiser capabilities before exposing controls again. Old drafts may contain batch generation, automatic recurring releases, biometric or geographic checks, multisig, Merkle proofs, royalty rates, rewards or VIP early access. The prior UI did not enforce them. Only on-demand issuance, account limits, transfer cooldowns and configured admission checks are offered here. Confirm royalty and payout rules before real settlement.
 - [ ] Trace every reachable web and mobile screen against the backend, including empty, offline, signed-out and failed-request states. Record route, endpoint and evidence. Inspect static numbers, fallback images, local feature state, seed scripts and build outputs. A keyword scan alone cannot certify production. Keep username work out of scope.
 - [ ] Check the complete stack against current integration branches. Test fresh and existing databases separately. Review migration history before release because railway.toml still runs prisma db push. Use a dedicated staging database with no demo seed. Verify the web proxy and mobile API target before any test write. Web vercel.json targets api.tick3t.club and mobile defaults there unless EXPO_PUBLIC_API_URL is overridden.
 - [ ] Verify Apple installation on iPhone with a real Pass Type ID, signing certificate, matching private key, WWDR chain and HTTPS API_BASE_URL. Test Google with issuer access, a service account, HTTPS FRONTEND_URL and GOOGLE_WALLET_ENABLED. See .env.example for names. Confirm provider approval, button assets, save, duplicate save, transfer, cancellation, used tickets and offline Vouch reconciliation. Keep keys in environment secrets only.

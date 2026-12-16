@@ -1,4 +1,4 @@
-import { onSale } from './sale-window';
+import { onSale, saleSummary } from './sale-window';
 /**
  * Response formatters — shape Prisma objects into the canonical API responses
  * that all three clients (Tick3t mobile, digital-event-key-74, Vouch-mobile) expect.
@@ -45,7 +45,8 @@ function eventStatus(startsAt: Date, endsAt?: Date | null): 'upcoming' | 'active
  */
 export function formatEvent(e: any) {
   const now = new Date();
-  const tiers = (e.ticketTiers ?? []).filter((tier: any) => onSale(tier, now)).map((t: any) => ({
+  const sale = saleSummary(e.ticketTiers ?? [], new Date(e.startsAt), now);
+  const tiers = (new Date(e.startsAt) <= now ? [] : e.ticketTiers ?? []).filter((tier: any) => onSale(tier, now)).map((t: any) => ({
     ...t,
     perks: Array.isArray(t.perksJson) ? t.perksJson : [],
     benefits: Array.isArray(t.perksJson) ? t.perksJson : [],
@@ -72,6 +73,7 @@ export function formatEvent(e: any) {
     venueAddress: e.venueAddress ?? null,
     locationCity: e.locationCity ?? null,
     locationCountry: e.locationCountry ?? null,
+    ...sale,
     totalCapacity,
     featured: e.featured ?? false,
     eventCode: e.eventCode ?? null,

@@ -1,3 +1,4 @@
+import { saleSummary, validateWindow, validateCapacity } from '../lib/sale-window';
 import { assertTicketOptions } from './ticket-options';
 import { cooldownHours } from '../lib/transfer-window';
 import { customAlphabet } from 'nanoid';
@@ -31,10 +32,19 @@ export async function listEvents(filters: {
 }) {
   const { category, locationCity, search, dateFrom, dateTo, priceMin, priceMax, page = 1, limit = 20 } = filters;
   const skip = (page - 1) * Math.min(limit, 100);
+  const now = new Date();
 
   const where: any = {
     status: 'published',
     ...(category && { category: category as EventCategory }),
+    ...((priceMin !== undefined || priceMax !== undefined) && {
+      AND: [{ startsAt: { gt: now } }, { ticketTiers: { some: {
+        remainingSupply: { gt: 0 },
+        price: { gte: priceMin, lte: priceMax },
+        AND: [{ OR: [{ saleStartsAt: null }, { saleStartsAt: { lte: now } }] },
+          { OR: [{ saleEndsAt: null }, { saleEndsAt: { gt: now } }] }],
+      } } }],
+    }),
     ...(locationCity && { locationCity: { contains: locationCity, mode: 'insensitive' } }),
     ...(search && {
       OR: [
@@ -168,14 +178,7 @@ export async function createPublishedEvent(organizerId: string, input: Parameter
   if (new Date(input.startsAt) <= new Date() || (input.endsAt && new Date(input.endsAt) <= new Date(input.startsAt))) {
     throw Object.assign(new Error('Enter a future start time and an end time after the start'), { statusCode: 400 });
   }
-  for (const tier of input.tiers) {
-    const start = tier.saleStartsAt ? Date.parse(tier.saleStartsAt) : Date.now();
-    const end = tier.saleEndsAt ? Date.parse(tier.saleEndsAt) : Date.parse(input.startsAt);
-    if ((tier.tierType === 'early_bird' && !tier.saleEndsAt) || end <= Math.max(start, Date.now()) ||
-        end > Date.parse(input.startsAt)) {
-      throw Object.assign(new Error('Ticket sales must end after opening and by the event start'), { statusCode: 400 });
-    }
-  }
+  for (const tier of input.tiers) validateWindow(tier, new Date(input.startsAt));
   if (input.tiers.reduce((sum, tier) => sum + tier.totalSupply, 0) !== input.totalCapacity) {
     throw Object.assign(new Error('Ticket tier quantities must match the event capacity'), { statusCode: 400 });
   }
@@ -225,27 +228,42 @@ export async function updateEvent(eventId: string, organizerId: string, input: P
   totalCapacity: number;
   settings: Record<string, unknown>;
 }>) {
-  const event = await prisma.event.findUnique({ where: { id: eventId } });
-  if (!event) throw Object.assign(new Error('Event not found'), { statusCode: 404 });
-  if (event.organizerId !== organizerId) throw Object.assign(new Error('Forbidden'), { statusCode: 403 });
-  if (event.status === 'cancelled') throw Object.assign(new Error('Cannot edit cancelled event'), { statusCode: 400 });
+  return prisma.$transaction(async tx => {
+    await tx.$queryRaw`SELECT id FROM events WHERE id = ${eventId} FOR UPDATE`;
+    const event = await tx.event.findUnique({ where: { id: eventId }, include: { ticketTiers: true } });
+    if (!event) throw Object.assign(new Error('Event not found'), { statusCode: 404 });
+    if (event.organizerId !== organizerId) throw Object.assign(new Error('Forbidden'), { statusCode: 403 });
+    if (event.status === 'cancelled') throw Object.assign(new Error('Cannot edit cancelled event'), { statusCode: 400 });
 
-  if (input.settings && event.status === 'published') {
-    const previous = cooldownHours(event.settings);
-    if ('transferCooldownHours' in input.settings && input.settings.transferCooldownHours !== previous) {
-      throw Object.assign(new Error('The transfer cooldown is fixed at publication'), { statusCode: 409 });
+    if (input.totalCapacity !== undefined) {
+      validateCapacity(input.totalCapacity, event.ticketTiers.reduce((sum, tier) => sum + tier.totalSupply, 0));
     }
-    if (previous) input.settings.transferCooldownHours = previous;
-  }
-  return prisma.event.update({
-    where: { id: eventId },
-    data: {
-      ...input,
-      ...(input.category && { category: input.category as EventCategory }),
-      ...(input.startsAt && { startsAt: new Date(input.startsAt) }),
-      ...(input.endsAt && { endsAt: new Date(input.endsAt) }),
-      ...(input.settings && { settings: input.settings as any }),
-    } as any,
+    const start = input.startsAt ? new Date(input.startsAt) : event.startsAt;
+    const end = input.endsAt ? new Date(input.endsAt) : event.endsAt;
+    if ((input.startsAt && start <= new Date()) || ((input.startsAt || input.endsAt) && end && end <= start)) {
+      throw Object.assign(new Error('Check the event start and end times'), { statusCode: 400 });
+    }
+    if (input.startsAt) for (const tier of event.ticketTiers) validateWindow(tier, start, false);
+    if (input.settings && event.settings && typeof event.settings === 'object' && !Array.isArray(event.settings)) {
+      input.settings = { ...event.settings, ...input.settings };
+    }
+    if (input.settings && event.status === 'published') {
+      const previous = cooldownHours(event.settings);
+      if ('transferCooldownHours' in input.settings && input.settings.transferCooldownHours !== previous) {
+        throw Object.assign(new Error('The transfer cooldown is fixed at publication'), { statusCode: 409 });
+      }
+      if (previous) input.settings.transferCooldownHours = previous;
+    }
+    return tx.event.update({
+      where: { id: eventId },
+      data: {
+        ...input,
+        ...(input.category && { category: input.category as EventCategory }),
+        ...(input.startsAt && { startsAt: new Date(input.startsAt) }),
+        ...(input.endsAt && { endsAt: new Date(input.endsAt) }),
+        ...(input.settings && { settings: input.settings as any }),
+      } as any,
+    });
   });
 }
 
@@ -267,6 +285,10 @@ export async function publishEvent(eventId: string, organizerId: string) {
     if (event.status === 'cancelled' || event.startsAt <= new Date()) {
       throw Object.assign(new Error('Cannot publish a cancelled or past event'), { statusCode: 409 });
     }
+    if (event.endsAt && event.endsAt <= event.startsAt) throw Object.assign(new Error('Invalid event end time'), { statusCode: 400 });
+    if (event.status === 'published') return tx.event.findUniqueOrThrow({ where: { id: eventId } });
+    for (const tier of event.ticketTiers) validateWindow(tier, event.startsAt);
+    validateCapacity(event.totalCapacity, event.ticketTiers.reduce((sum, tier) => sum + tier.totalSupply, 0));
     assertTicketOptions(event.ticketTiers);
     return tx.event.update({ where: { id: eventId }, data: { status: 'published' } });
   });
@@ -311,6 +333,10 @@ export async function createTicketTier(eventId: string, organizerId: string, inp
     if (!event) throw Object.assign(new Error('Event not found'), { statusCode: 404 });
     if (event.organizerId !== organizerId) throw Object.assign(new Error('Forbidden'), { statusCode: 403 });
 
+    if (event.status === 'cancelled') throw Object.assign(new Error('Cannot edit cancelled event'), { statusCode: 409 });
+    validateWindow(input, event.startsAt);
+    const inventory = await tx.ticketTier.aggregate({ where: { eventId }, _sum: { totalSupply: true } });
+    validateCapacity(event.totalCapacity, (inventory._sum.totalSupply ?? 0) + input.totalSupply);
     if (event.status === 'published') assertTicketOptions([input]);
     return tx.ticketTier.create({
       data: {
@@ -356,7 +382,7 @@ export async function getEventAnalytics(eventId: string, organizerId: string) {
     }),
     prisma.ticket.count({ where: { eventId, status: 'used' } }),
     prisma.payment.aggregate({
-      where: { eventId, status: 'completed' },
+      where: { eventId, recipientId: event.organizerId, status: 'completed', currency: 'USD', smileResaleCheckout: null },
       _sum: { amount: true },
       _count: true,
     }),
@@ -375,6 +401,8 @@ export async function getEventAnalytics(eventId: string, organizerId: string) {
       totalPayments: revenue._count,
     },
     ticketsByTier: ticketsByTier.map((t) => ({
+      ...saleSummary([t], event.startsAt, new Date()),
+      saleEndsAt: t.saleEndsAt,
       tierId: t.id,
       tierName: t.name,
       price: Number(t.price),
@@ -418,7 +446,10 @@ export async function getOrganizerEventsForVouch(organizerId: string) {
 export async function getOrganizerAnalytics(organizerId: string, period = 30) {
   const since = new Date(Date.now() - period * 24 * 60 * 60 * 1000);
 
-  const [events, recentTickets, revenue] = await Promise.all([
+  const eventIds = await prisma.event.findMany({ where: { organizerId }, select: { id: true } });
+  const receipts = { eventId: { in: eventIds.map(row => row.id) }, recipientId: organizerId,
+    status: 'completed' as const, currency: 'USD', smileResaleCheckout: null };
+  const [events, recentTickets, revenue, lifetime] = await Promise.all([
     prisma.event.findMany({
       where: { organizerId },
       include: { _count: { select: { tickets: true } }, ticketTiers: true },
@@ -435,20 +466,16 @@ export async function getOrganizerAnalytics(organizerId: string, period = 30) {
     }),
     prisma.payment.aggregate({
       where: {
-        eventId: { in: await prisma.event.findMany({ where: { organizerId }, select: { id: true } }).then(es => es.map(e => e.id)) },
-        status: 'completed',
+        ...receipts,
         createdAt: { gte: since },
       },
       _sum: { amount: true },
       _count: true,
     }),
+    prisma.payment.aggregate({ where: receipts, _sum: { amount: true } }),
   ]);
 
-  const totalRevenue = events.reduce((sum, e) => {
-    const sold = e._count.tickets;
-    const price = Number(e.ticketTiers[0]?.price ?? 0);
-    return sum + sold * price;
-  }, 0);
+  const totalRevenue = Number(lifetime._sum.amount ?? 0);
 
   return {
     summary: {

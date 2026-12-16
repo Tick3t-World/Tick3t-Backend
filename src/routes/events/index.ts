@@ -1,7 +1,7 @@
 import { assertTicketOptions } from '../../services/ticket-options';
 import prisma from '../../lib/prisma';
 import { ticketDesignSchema } from '../../lib/ticket-artwork';
-import { onSale } from '../../lib/sale-window';
+import { onSale, validateWindow, validateCapacity } from '../../lib/sale-window';
 import { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { authenticate, optionalAuthenticate } from '../../middleware/authenticate';
@@ -159,7 +159,7 @@ export default async function eventRoutes(fastify: FastifyInstance) {
     const prisma = (await import('../../lib/prisma')).default;
     const now = new Date();
     const tiers = await prisma.ticketTier.findMany({
-      where: { eventId: id, event: { status: 'published' } }, orderBy: { price: 'asc' },
+      where: { eventId: id, event: { status: 'published', startsAt: { gt: now } } }, orderBy: { price: 'asc' },
     });
     return { tiers: tiers.filter(tier => onSale(tier, now)) };
   });
@@ -184,8 +184,14 @@ export default async function eventRoutes(fastify: FastifyInstance) {
       await tx.$queryRaw`SELECT id FROM ticket_tiers WHERE id = ${tierId} FOR UPDATE`;
       const tier = await tx.ticketTier.findFirst({ where: { id: tierId, eventId: id } });
       if (!tier) throw Object.assign(new Error('Tier not found for this event'), { statusCode: 404 });
+      const event = await tx.event.findUniqueOrThrow({ where: { id } });
+      if (event.status === 'cancelled') throw Object.assign(new Error('Cannot edit cancelled event'), { statusCode: 409 });
+      if (input.saleStartsAt || input.saleEndsAt || input.tierType) validateWindow({ ...tier, ...input }, event.startsAt);
+      if (input.totalSupply !== undefined) {
+        const other = await tx.ticketTier.aggregate({ where: { eventId: id, id: { not: tierId } }, _sum: { totalSupply: true } });
+        validateCapacity(event.totalCapacity, (other._sum.totalSupply ?? 0) + input.totalSupply);
+      }
       if (input.price !== undefined || input.currency !== undefined) {
-        const event = await tx.event.findUniqueOrThrow({ where: { id }, select: { status: true } });
         if (event.status === 'published') {
           assertTicketOptions([{ price: input.price ?? tier.price, currency: input.currency ?? tier.currency }]);
         }

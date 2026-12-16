@@ -320,7 +320,7 @@ export async function getTicketPurchaseStatus(eventId: string, userId: string) {
   const now = new Date();
   return {
     purchasedQuantity,
-    available: event.ticketTiers.filter(tier => onSale(tier, now)).reduce((sum, tier) => sum + tier.remainingSupply, 0),
+    available: event.startsAt <= now ? 0 : event.ticketTiers.filter(tier => onSale(tier, now)).reduce((sum, tier) => sum + tier.remainingSupply, 0),
   };
 }
 
