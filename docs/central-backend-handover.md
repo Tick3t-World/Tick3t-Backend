@@ -8,9 +8,9 @@ Updated 16 December 2026. The code is in three draft PRs. Production cutover and
 
 | Repository | Review | Checkpoint |
 | --- | --- | --- |
-| Tick3t-Backend | [#9](https://github.com/Tick3t-World/Tick3t-Backend/pull/9) | TON changes are in [ce750da](https://github.com/Tick3t-World/Tick3t-Backend/commit/ce750da3558733e4eafc81173e39fd73917ebb44). The wallet and organiser code landed in [407fd89](https://github.com/Tick3t-World/Tick3t-Backend/commit/407fd89fc78f126184d86bd22fdaad04c653aa3e). |
-| tick3t-website | [#11](https://github.com/Tick3t-World/tick3t-website/pull/11) | [4e43965](https://github.com/Tick3t-World/tick3t-website/commit/4e43965362427e88de310a95f1cedccf8f51691a) |
-| Tick3t-App | [#5](https://github.com/Tick3t-World/Tick3t-App/pull/5) | [aac4fea](https://github.com/Tick3t-World/Tick3t-App/commit/aac4fea1dc601e1bb6381f7e82332ee5982bfa0a) |
+| Tick3t-Backend | [#9](https://github.com/Tick3t-World/Tick3t-Backend/pull/9) | Scheduled sales and accounting are in [58f9421](https://github.com/Tick3t-World/Tick3t-Backend/commit/58f94217f0af8e067946ea7828a295e0658687c1). TON changes are in [ce750da](https://github.com/Tick3t-World/Tick3t-Backend/commit/ce750da3558733e4eafc81173e39fd73917ebb44). The wallet and organiser code landed in [407fd89](https://github.com/Tick3t-World/Tick3t-Backend/commit/407fd89fc78f126184d86bd22fdaad04c653aa3e). |
+| tick3t-website | [#11](https://github.com/Tick3t-World/tick3t-website/pull/11) | [c3f473d](https://github.com/Tick3t-World/tick3t-website/commit/c3f473ded48add174ef33b154b6c94ca37aaa02d) |
+| Tick3t-App | [#5](https://github.com/Tick3t-World/Tick3t-App/pull/5) | [dd1e528](https://github.com/Tick3t-World/Tick3t-App/commit/dd1e52885b5e8352b5f6ede9cca26ecfa465f8ac) |
 
 All three use `codex/central-backend-cutover` based on `codex/integration-readiness`. Check the base PRs and intervening changes before merging. Fetch current GitHub heads even if local clones exist. Compare Git trees if commit metadata differs. Preserve concurrent work and push fast-forward updates only. The user authorised continuing review work. No production deployment, real payments or transfers were performed in this checkpoint.
 
@@ -85,6 +85,8 @@ All three use `codex/central-backend-cutover` based on `codex/integration-readin
 - Deploy the API changes before either client. This checkpoint needs no new database columns. Event responses expose saleStatus, activeCapacity and nextSaleAt. Test scheduled, open, sold_out and closed inventory. Publication, rescheduling and tier changes must respect event capacity and sale windows.
 - Web organizers can schedule ticket tiers. Web and mobile show release timing and availability. The web payout panel uses /organizers/me/revenue. Organizer analytics use completed organizer-credited USD payments and exclude resale checkouts. These figures do not prove provider settlement.
 - Local checks on restored PR source subsets passed with 23 backend tests on a disposable PostgreSQL schema, 5 web pricing tests, 18 mobile tests, backend build, client type checks, Vite build and Expo exports for iOS, Android and web. Browser at 390px with the local API and database verified scheduled sales, refresh to open and reload to closed. Repeat on full checkouts using locked dependencies and migration history before cutover. No physical device, live payment or production test in this pass.
+
+- Removed unsupported audience and delivery claims from mobile signup, the signed-out vault and the web footer. The browser mock-auth key only clears stale storage. Backend browser session and Vouch migration checks passed on 58f9421. Refresh checks on the latest heads.
 
 ## Next work in order
 
