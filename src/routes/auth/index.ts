@@ -60,6 +60,18 @@ export default async function authRoutes(fastify: FastifyInstance) {
     reply.header('Set-Cookie', buildSetCookie(WEB_COOKIE, '', {httpOnly:true, secure:true, sameSite:'strict', path:WEB_PATH, maxAgeSeconds:0}));
     return reply.send({message:'Logged out'});
   });
+  fastify.get('/web/google', async (_request, reply) => {
+    if (!config.google.clientId || !config.google.clientSecret) {
+      return reply.redirect(new URL('/auth?oauth=unavailable', config.frontendUrl).toString());
+    }
+    return reply.redirect(new URL('/auth/google', config.apiBaseUrl).toString());
+  });
+  fastify.post('/web/exchange', {preHandler: requireWebOrigin}, async (request, reply) => {
+    const { code } = z.object({ code: z.string().regex(/^[a-f0-9]{64}$/) }).parse(request.body);
+    const { accessToken, refreshToken } = consumeOtc(code);
+    webCookie(reply, refreshToken);
+    return reply.send({ accessToken });
+  });
 
   // POST /auth/register
   fastify.post('/register', async (request, reply) => {
@@ -144,6 +156,20 @@ export default async function authRoutes(fastify: FastifyInstance) {
     }).parse(request.body);
     await authService.resetPassword(token, password);
     return reply.send({ message: 'Password updated successfully' });
+  });
+
+  fastify.post('/verify-email', async (request, reply) => {
+    const { token } = z.object({ token: z.string().min(1).max(2048) }).parse(request.body);
+    await authService.verifyEmail(token);
+    return reply.send({ message: 'Email verified' });
+  });
+
+  fastify.post('/resend-verification', {
+    preHandler: authenticate,
+    config: { rateLimit: { max: 10, timeWindow: '1 minute' } },
+  }, async (request, reply) => {
+    await authService.requestEmailVerification(request.user!.sub);
+    return reply.send({ message: 'Verification email requested' });
   });
 
   // GET /auth/google

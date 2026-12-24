@@ -1,3 +1,4 @@
+import type { NotificationType, Prisma } from '@prisma/client';
 import prisma from '../lib/prisma';
 import { uploadImage } from '../lib/storage';
 
@@ -16,10 +17,34 @@ export async function updateProfile(userId: string, input: {
   bio?: string;
   phone?: string;
   tonWalletAddress?: string;
+  bannerUrl?: null;
+  notificationPreferences?: Record<string, boolean>;
+  socialHandles?: Record<string, string>;
+  primarySocial?: string | null;
+  socialChange?: { platform: 'instagram' | 'twitter'; handle: string | null };
 }) {
-  return prisma.profile.update({
-    where: { id: userId },
-    data: input,
+  const { socialChange, socialHandles, primarySocial, ...data } = input;
+  const where = { id: userId };
+  if (!socialChange && !socialHandles && primarySocial === undefined) {
+    return prisma.profile.update({ where, data });
+  }
+
+  // Serialize edits from different devices before merging a single platform.
+  return prisma.$transaction(async tx => {
+    await tx.$queryRaw`SELECT id FROM profiles WHERE id = ${userId} FOR UPDATE`;
+    const current = await tx.profile.findUniqueOrThrow({ where });
+    const handles = { ...(socialHandles ?? current.socialHandles as Record<string, string>) };
+    if (socialChange) {
+      if (socialChange.handle === null) delete handles[socialChange.platform];
+      else handles[socialChange.platform] = socialChange.handle;
+    }
+    if (primarySocial && !handles[primarySocial]) {
+      throw Object.assign(new Error('Save the handle before choosing it as primary'), { statusCode: 409 });
+    }
+    const selected = primarySocial === undefined ? current.primarySocial : primarySocial;
+    return tx.profile.update({
+      where, data: { ...data, socialHandles: handles, primarySocial: selected && handles[selected] ? selected : null },
+    });
   });
 }
 
@@ -28,32 +53,50 @@ export async function updateAvatar(userId: string, buffer: Buffer, mimeType: str
   return prisma.profile.update({ where: { id: userId }, data: { avatarUrl: url } });
 }
 
+export async function updateBanner(userId: string, buffer: Buffer) {
+  const { url } = await uploadImage(buffer, 'banners', userId);
+  await prisma.profile.update({ where: { id: userId }, data: { bannerUrl: url } });
+  return { bannerUrl: url };
+}
+
+async function inboxFilter(tx: Prisma.TransactionClient, userId: string) {
+  const profile = await tx.profile.findUnique({ where: { id: userId }, select: { notificationPreferences: true } });
+  const prefs = profile?.notificationPreferences as Record<string, unknown> | undefined;
+  const muted: NotificationType[] = [];
+  if (prefs?.events === false) muted.push('event_published', 'event_reminder');
+  if (prefs?.resale === false) muted.push('offer_received', 'offer_accepted', 'offer_rejected');
+  if (prefs?.transfers === false) muted.push('ticket_transferred');
+  return { userId, dismissedAt: null, ...(muted.length && { type: { notIn: muted } }) };
+}
+
 export async function getNotifications(userId: string, page = 1, limit = 20) {
-  const skip = (page - 1) * limit;
-  const [notifications, unreadCount] = await Promise.all([
-    prisma.notification.findMany({
-      where: { userId },
-      skip,
-      take: limit,
-      orderBy: { createdAt: 'desc' },
-    }),
-    prisma.notification.count({ where: { userId, readAt: null } }),
-  ]);
-  return { notifications, unreadCount, page, limit };
+  return prisma.$transaction(async tx => {
+    const where = await inboxFilter(tx, userId);
+    const rows = await tx.notification.findMany({
+      where, skip: (page - 1) * limit, take: limit + 1,
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+    });
+    const unreadCount = await tx.notification.count({ where: { ...where, readAt: null } });
+    return { notifications: rows.slice(0, limit), unreadCount, page, limit, hasMore: rows.length > limit };
+  }, { isolationLevel: 'RepeatableRead' });
 }
 
-export async function markNotificationRead(notificationId: string, userId: string) {
+export function updateNotifications(userId: string, action: 'read' | 'dismiss', ids: string[]) {
   return prisma.notification.updateMany({
-    where: { id: notificationId, userId },
-    data: { readAt: new Date() },
+    where: { userId, id: { in: ids }, dismissedAt: null, ...(action === 'read' && { readAt: null }) },
+    data: action === 'read' ? { readAt: new Date() } : { dismissedAt: new Date() },
   });
 }
 
-export async function markAllNotificationsRead(userId: string) {
-  return prisma.notification.updateMany({
-    where: { userId, readAt: null },
+export function markNotificationRead(notificationId: string, userId: string) {
+  return updateNotifications(userId, 'read', [notificationId]);
+}
+
+export function markAllNotificationsRead(userId: string) {
+  return prisma.$transaction(async tx => tx.notification.updateMany({
+    where: { ...await inboxFilter(tx, userId), readAt: null },
     data: { readAt: new Date() },
-  });
+  }));
 }
 
 export async function getOrganizerProfile(userId: string) {
@@ -95,5 +138,5 @@ export async function applyForOrganizer(userId: string, businessName: string) {
     }),
   ]);
 
-  return { message: 'Organizer application submitted. You will be notified once verified.' };
+  return { message: 'Organizer application submitted. Verification is pending.' };
 }

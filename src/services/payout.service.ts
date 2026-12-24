@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+import { Prisma, type Payout } from '@prisma/client';
 /**
  * Payout service — balance ledger and payout management for organisers and resellers.
  *
@@ -10,6 +12,25 @@
 
 import prisma from '../lib/prisma';
 import { prepareTonPayout, broadcastTonPayout } from '../lib/ton';
+
+function configuredTonRate() {
+  const rate = process.env.TON_PER_USD?.trim();
+  if (!rate || !/^\d{1,10}(?:\.\d{1,9})?$/.test(rate) || !/[1-9]/.test(rate)) {
+    throw Object.assign(new Error('TON payouts are currently unavailable'), { statusCode: 503 });
+  }
+  const [whole, fraction = ''] = rate.split('.');
+  return BigInt(whole + fraction.padEnd(9, '0'));
+}
+
+export function payoutNanotons(currency: string, amount: string) {
+  if (currency !== 'USD' || !/^\d+\.\d{2}$/.test(amount)) {
+    throw Object.assign(new Error('Invalid USD payout'), { statusCode: 400 });
+  }
+  const cents = BigInt(amount.replace('.', ''));
+  const value = (cents * configuredTonRate() + 50n) / 100n;
+  if (value <= 0n) throw Object.assign(new Error('Payout too small'), { statusCode: 400 });
+  return value;
+}
 
 const PLATFORM_FEE_RATE = 0.05; // 5%
 
@@ -26,117 +47,101 @@ export function calculateFeeBreakdown(grossAmount: number): {
 
 // ─── Balance query ────────────────────────────────────────────────────────────
 
-export async function getBalance(userId: string): Promise<{
-  earned: number;
-  reserved: number;
-  available: number;
-  currency: string;
-}> {
-  const [earnedAgg, reservedAgg] = await Promise.all([
-    // Total earned: sum of recipientAmount on completed payments
-    prisma.payment.aggregate({
-      where: { recipientId: userId, status: 'completed' },
-      _sum: { recipientAmount: true },
-    }),
-    // Reserved: sum of payout amounts in-flight or already paid out
-    prisma.payout.aggregate({
-      where: {
-        recipientId: userId,
-        status: { in: ['pending', 'processing', 'completed'] },
-      },
-      _sum: { amount: true },
-    }),
-  ]);
-
-  const earned = Number(earnedAgg._sum.recipientAmount ?? 0);
-  const reserved = Number(reservedAgg._sum.amount ?? 0);
-  const available = Math.max(0, Math.round((earned - reserved) * 100) / 100);
-
-  return { earned, reserved, available, currency: 'USD' };
+// Use one consistent snapshot for display and for the reservation decision.
+async function readBalance(tx: Prisma.TransactionClient, userId: string) {
+  const earnedAgg = await tx.payment.aggregate({
+    where: { recipientId: userId, currency: 'USD', status: 'completed' },
+    _sum: { recipientAmount: true },
+  });
+  const groups = await tx.payout.groupBy({
+    by: ['status'], where: { recipientId: userId, currency: 'USD' },
+    _count: { _all: true }, _sum: { amount: true },
+  });
+  const earned = earnedAgg._sum.recipientAmount ?? new Prisma.Decimal(0);
+  let reserved = new Prisma.Decimal(0);
+  let pending = new Prisma.Decimal(0);
+  let count = 0;
+  for (const row of groups) {
+    count += row._count._all;
+    const amount = row._sum.amount ?? 0;
+    if (row.status !== 'failed') reserved = reserved.plus(amount);
+    if (row.status === 'pending' || row.status === 'processing') pending = pending.plus(amount);
+  }
+  // Include failed requests in the sequence so returning funds never reuses a key.
+  const requestKey = createHash('sha256')
+    .update(JSON.stringify(['payout-v1', userId, 'USD', earned.toFixed(2), reserved.toFixed(2), count]))
+    .digest('hex');
+  return {
+    earned: earned.toNumber(), reserved: reserved.toNumber(), pending: pending.toNumber(),
+    available: Math.max(0, earned.minus(reserved).toNumber()), currency: 'USD', requestKey,
+  };
 }
 
-// ─── Payout history ───────────────────────────────────────────────────────────
-
-export async function getPayoutHistory(userId: string) {
-  const [payouts, balance] = await Promise.all([
-    prisma.payout.findMany({
-      where: { recipientId: userId },
-      orderBy: { requestedAt: 'desc' },
-      take: 50,
-    }),
-    getBalance(userId),
-  ]);
-
-  return { payouts, balance };
+export function getBalance(userId: string) {
+  return prisma.$transaction(tx => readBalance(tx, userId), { isolationLevel: 'RepeatableRead' });
 }
 
-// ─── Request payout ───────────────────────────────────────────────────────────
+// Receipts deliberately omit bank instructions, which are used only to process the payout.
+function receipt(row: Payout) {
+  const { id, amount, currency, method, status, requestedAt, processedAt, requestKey } = row;
+  return { id, amount: amount.toFixed(2), currency, method, status, requestedAt, processedAt, requestKey };
+}
+
+export function getPayoutHistory(userId: string) {
+  return prisma.$transaction(async tx => {
+    const payouts = await tx.payout.findMany({
+      where: { recipientId: userId }, orderBy: [{ requestedAt: 'desc' }, { id: 'desc' }], take: 50,
+    });
+    return { payouts: payouts.map(receipt), balance: await readBalance(tx, userId) };
+  }, { isolationLevel: 'RepeatableRead' });
+}
 
 export async function requestPayout(userId: string, input: {
   amount: number;
   method: 'ton_wallet' | 'bank_transfer';
   notes?: string;
+  requestKey: string;
 }) {
-  if (input.amount <= 0) {
-    throw Object.assign(new Error('Payout amount must be greater than zero'), { statusCode: 400 });
-  }
-
-  // Determine recipient type and validate wallet address outside the transaction
-  const [organizerProfile, profile] = await Promise.all([
-    prisma.organizerProfile.findUnique({ where: { id: userId } }),
-    prisma.profile.findUnique({ where: { id: userId } }),
-  ]);
-  const recipientType = organizerProfile ? 'organizer' : 'seller';
-
-  if (input.method === 'ton_wallet') {
-    const walletAddress = profile?.tonWalletAddress ?? (organizerProfile as any)?.tonWalletAddress;
-    if (!walletAddress) {
-      throw Object.assign(
-        new Error('No TON wallet address on file — add one to your profile before requesting a TON payout'),
-        { statusCode: 400 }
-      );
-    }
-  }
-
-  // Atomic balance check + payout creation using SERIALIZABLE isolation.
-  // This prevents two concurrent requests from both reading the same available
-  // balance and each creating a payout that together exceed the earned total.
-  return prisma.$transaction(async (tx) => {
-    // Re-compute balance inside the transaction so concurrent requests serialize
-    const [earnedAgg, reservedAgg] = await Promise.all([
-      tx.payment.aggregate({
-        where: { recipientId: userId, status: 'completed' },
-        _sum: { recipientAmount: true },
-      }),
-      tx.payout.aggregate({
-        where: { recipientId: userId, status: { in: ['pending', 'processing', 'completed'] } },
-        _sum: { amount: true },
-      }),
-    ]);
-
-    const earned = Number(earnedAgg._sum.recipientAmount ?? 0);
-    const reserved = Number(reservedAgg._sum.amount ?? 0);
-    const available = Math.max(0, Math.round((earned - reserved) * 100) / 100);
-
-    if (input.amount > available) {
-      throw Object.assign(
-        new Error(`Requested amount $${input.amount.toFixed(2)} exceeds available balance $${available.toFixed(2)}`),
-        { statusCode: 400 }
-      );
-    }
-
-    return tx.payout.create({
-      data: {
-        recipientId: userId,
-        recipientType: recipientType as any,
-        amount: input.amount,
-        currency: 'USD',
-        method: input.method,
-        status: 'pending',
-        notes: input.notes,
-      },
+  const { amount, method, requestKey, notes } = input;
+  const conflict = (message: string) => Object.assign(new Error(message), { statusCode: 409 });
+  const reserve = () => prisma.$transaction(async tx => {
+    const prior = await tx.payout.findUnique({
+      where: { recipientId_requestKey: { recipientId: userId, requestKey } },
     });
+    if (prior) {
+      if (!prior.amount.eq(amount) || prior.method !== method || prior.notes !== (notes ?? null)) {
+        throw conflict('This balance was already used for a different request. Review your payouts.');
+      }
+      return receipt(prior);
+    }
+    const balance = await readBalance(tx, userId);
+    if (balance.requestKey !== requestKey) throw conflict('Balance changed. Review your available earnings.');
+    const organizer = await tx.organizerProfile.findUnique({ where: { id: userId } });
+    if (method === 'ton_wallet') {
+      configuredTonRate();
+      const profile = await tx.profile.findUnique({ where: { id: userId } });
+      if (!profile?.tonWalletAddress && !organizer?.tonWalletAddress) {
+        throw Object.assign(new Error('Add a TON wallet address before requesting a payout'), { statusCode: 400 });
+      }
+    }
+    if (amount <= 0 || amount > balance.available) {
+      throw Object.assign(new Error('Enter an amount within your available balance'), { statusCode: 400 });
+    }
+    return receipt(await tx.payout.create({
+      data: { recipientId: userId, recipientType: organizer ? 'organizer' : 'seller',
+        amount, method, requestKey, notes, currency: 'USD', status: 'pending' },
+    }));
   }, { isolationLevel: 'Serializable' });
+
+  // Concurrent submissions may collide at the unique index or at commit. Re-read
+  // the winner in a fresh transaction before deciding whether this is a replay.
+  for (let attempt = 0; ; attempt++) {
+    try { return await reserve(); }
+    catch (error) {
+      if (!(error instanceof Prisma.PrismaClientKnownRequestError) || !['P2002', 'P2034'].includes(error.code)) throw error;
+      if (attempt >= 2) throw conflict('Payout balance changed. Check your requests before trying again.');
+    }
+  }
 }
 
 // ─── Process a payout (admin action) ─────────────────────────────────────────
@@ -183,16 +188,7 @@ export async function processPayout(payoutId: string, input: {
       throw Object.assign(new Error('Recipient has no TON wallet address'), { statusCode: 400 });
     }
 
-    // Convert USD → nanotons (placeholder rate; Task #6 adds a live oracle)
-    const TON_PER_USD = parseFloat(process.env.TON_PER_USD ?? '5');
-    const nanotons = BigInt(Math.round(Number(payout.amount) * TON_PER_USD * 1e9));
-
-    // Phase 1 — Build transfer cell and derive txHash WITHOUT broadcasting
-    const { txHash, _cell, _wallet } = await prepareTonPayout({
-      toAddress: walletAddress,
-      nanotons,
-      memo: `Tick3t payout #${payoutId.slice(-8)}`,
-    });
+    const nanotons = payoutNanotons(payout.currency, payout.amount.toFixed(2));
 
     // Phase 2 — Acquire an exclusive advisory lock on the minter wallet.
     // All approve_ton calls share a single advisory lock key so that seqno
@@ -260,27 +256,21 @@ export async function processPayout(payoutId: string, input: {
   }
 
   // ── Bank transfer / manual status transitions ────────────────────────────
-  const payout = await prisma.payout.findUnique({ where: { id: payoutId } });
-  if (!payout) throw Object.assign(new Error('Payout not found'), { statusCode: 404 });
-  if (payout.status === 'completed' && input.action !== 'mark_completed') {
-    throw Object.assign(new Error('Payout already completed'), { statusCode: 409 });
-  }
-
-  const statusMap: Record<string, string> = {
-    mark_processing: 'processing',
-    mark_completed: 'completed',
-    mark_failed: 'failed',
-  };
-  const newStatus = statusMap[input.action];
-  if (!newStatus) throw Object.assign(new Error('Unknown action'), { statusCode: 400 });
-
-  return prisma.payout.update({
-    where: { id: payoutId },
-    data: {
-      status: newStatus as any,
-      reference: input.reference ?? payout.reference,
-      processedAt: newStatus === 'completed' ? new Date() : payout.processedAt,
-    },
+  const next = input.action === 'mark_completed' ? 'completed'
+    : input.action === 'mark_failed' ? 'failed' : 'processing';
+  return prisma.$transaction(async tx => {
+    await tx.$queryRaw`SELECT id FROM payouts WHERE id = ${payoutId} FOR UPDATE`;
+    const payout = await tx.payout.findUnique({ where: { id: payoutId } });
+    if (!payout) throw Object.assign(new Error('Payout not found'), { statusCode: 404 });
+    if (payout.status === next) return payout;
+    if (payout.status === 'completed' || payout.status === 'failed') {
+      throw Object.assign(new Error('Payout already resolved'), { statusCode: 409 });
+    }
+    return tx.payout.update({
+      where: { id: payoutId },
+      data: { status: next, reference: input.reference ?? payout.reference,
+        processedAt: next === 'processing' ? null : new Date() },
+    });
   });
 }
 

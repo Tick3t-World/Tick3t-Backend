@@ -162,3 +162,8 @@ Key groups:
 - **TON_COLLECTION_ADDRESS** — your deployed TEP-62 collection
 - **GOOGLE_CLIENT_ID / SECRET** — from Google Cloud Console
 - **TELEGRAM_BOT_TOKEN** — from @BotFather
+- **RESEND_API_KEY / EMAIL_FROM** — use a verified Resend sending domain. Set `REDIS_URL` for the email worker. Leave the Resend key empty to use SMTP.
+- **FRONTEND_URL** — the website origin used for browser sessions and email links.
+- **COMMAND_CENTER_URL / COMMAND_CENTER_STAFF_IDS** — authorized console origin and comma-separated administrator user IDs for Command Center management reads.
+
+Set `TICK3T_BACKEND_URL` on the website API server and `EXPO_PUBLIC_API_URL` in both mobile builds to point to this backend. For the hosted Command Center, set `VITE_API_BASE_URL` at build time. In website development, set `TICK3T_WEB_GATEWAY_URL` if the local website API server uses a port other than 8080.

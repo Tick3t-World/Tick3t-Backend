@@ -5,7 +5,9 @@ const transporter = nodemailer.createTransport({
   host: config.email.host,
   port: config.email.port,
   secure: config.email.port === 465,
-  auth: { user: config.email.user, pass: config.email.pass },
+  ...(config.email.user || config.email.pass
+    ? { auth: { user: config.email.user, pass: config.email.pass } }
+    : {}),
 });
 
 export async function sendEmail(opts: {
@@ -14,6 +16,20 @@ export async function sendEmail(opts: {
   html: string;
   text?: string;
 }) {
+  if (config.email.resendApiKey) {
+    const response = await fetch('https://api.resend.com/emails', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${config.email.resendApiKey}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ from: config.email.from, ...opts }),
+      signal: AbortSignal.timeout(15_000),
+    });
+    if (!response.ok) throw new Error(`Resend email delivery failed with HTTP ${response.status}`);
+    return;
+  }
+
   await transporter.sendMail({
     from: config.email.from,
     to: opts.to,
@@ -29,7 +45,7 @@ export function verifyEmailTemplate(name: string, link: string) {
   return {
     subject: 'Verify your Tick3t email',
     html: `
-      <h2>Welcome to Tick3t, ${name}!</h2>
+      <h2>Welcome to Tick3t, ${escapeHtml(name)}!</h2>
       <p>Click the button below to verify your email address.</p>
       <a href="${link}" style="background:#7c3aed;color:#fff;padding:12px 24px;border-radius:8px;text-decoration:none;display:inline-block;">
         Verify Email
@@ -37,6 +53,11 @@ export function verifyEmailTemplate(name: string, link: string) {
       <p>This link expires in 24 hours.</p>
     `,
   };
+}
+
+function escapeHtml(value: string) {
+  const entities: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
+  return value.replace(/[&<>"']/g, character => entities[character]);
 }
 
 export function resetPasswordTemplate(name: string, link: string) {

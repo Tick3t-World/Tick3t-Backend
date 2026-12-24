@@ -6,6 +6,9 @@ const prisma = new PrismaClient();
 const genCode = customAlphabet('ABCDEFGHJKLMNPQRSTUVWXYZ23456789', 6);
 
 async function main() {
+  if (!['development', 'test'].includes(process.env.NODE_ENV ?? '')) {
+    throw new Error('Sample data may only be loaded with NODE_ENV=development or NODE_ENV=test.');
+  }
   console.log('🌱 Seeding database...');
 
   // ─── Admin user ────────────────────────────────────────────────────────────

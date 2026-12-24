@@ -13,20 +13,20 @@ type Worker = import('bullmq').Worker;
 
 const redisConfigured = !!process.env.REDIS_URL;
 
-// Lazily resolved connection options — only evaluated when Redis IS configured
 function getConnection() {
-  const raw = config.redis.url;
-  // Handle both redis://host:port and redis://:password@host:port forms
-  try {
-    const u = new URL(raw.includes('@') ? raw : raw.replace('redis://', 'redis://placeholder@'));
-    return {
-      host: u.hostname || 'localhost',
-      port: parseInt(u.port || '6379', 10),
-      ...(u.password && u.password !== 'placeholder' ? { password: u.password } : {}),
-    };
-  } catch {
-    return { host: 'localhost', port: 6379 };
+  const url = new URL(config.redis.url);
+  const database = url.pathname.slice(1);
+  if (!['redis:', 'rediss:'].includes(url.protocol) || !url.hostname || !/^\d*$/.test(database)) {
+    throw new Error('REDIS_URL must be a redis:// or rediss:// URL with an optional numeric database');
   }
+  return {
+    host: url.hostname.replace(/^\[|\]$/g, ''),
+    port: Number(url.port || '6379'),
+    db: Number(database),
+    ...(url.username ? { username: decodeURIComponent(url.username) } : {}),
+    ...(url.password ? { password: decodeURIComponent(url.password) } : {}),
+    ...(url.protocol === 'rediss:' ? { tls: {} } : {}),
+  };
 }
 
 // ─── Queue instances (only created when Redis is available) ───────────────────
@@ -71,8 +71,9 @@ export async function dispatchEmail(data: {
   text?: string;
 }) {
   const q = emailQueue();
-  if (!q) { console.warn('[Queue] Redis not configured — email not dispatched'); return; }
+  if (!q) { console.warn('[Queue] Redis not configured — email not dispatched'); return false; }
   await q.add('send', data, { attempts: 3, backoff: { type: 'exponential', delay: 2000 } });
+  return true;
 }
 
 // Stable job identity prevents duplicate initial gift notifications on callback retries.

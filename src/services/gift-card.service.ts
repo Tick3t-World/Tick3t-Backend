@@ -132,25 +132,32 @@ export const giftQuoteInput = z.object({
   deliveryAt: z.string().datetime().optional(),
 }).strict().refine(g => g.scope === 'universal' ? !g.targetId : !!g.targetId, { message: 'Invalid gift target' });
 
-export async function prepareGiftQuote(input: unknown) {
-  // Quote validation only: no payment or scheduled gift is created.
+async function validateGiftPurchase(input: unknown) {
   const gift = giftQuoteInput.parse(input);
   if (gift.deliveryAt) {
     const delay = Date.parse(gift.deliveryAt) - Date.now();
     if (delay < 60_000 || delay > 365 * 86400_000) throw Object.assign(new Error('Choose a delivery time between one minute and one year ahead'), { statusCode: 400 });
   }
   let targetName: string | null = null;
+  let organizerId: string | undefined;
   if (gift.scope === 'event') {
-    const event = await prisma.event.findFirst({ where: { id: gift.targetId, status: 'published', startsAt: { gt: new Date() } }, select: { title: true } });
+    const event = await prisma.event.findFirst({ where: { id: gift.targetId, status: 'published', startsAt: { gt: new Date() } }, select: { title: true, organizerId: true } });
     if (!event) throw Object.assign(new Error('Event unavailable'), { statusCode: 400 });
     targetName = event.title;
+    organizerId = event.organizerId;
   } else if (gift.scope === 'organizer') {
-    const organizer = await prisma.organizerProfile.findFirst({ where: { id: gift.targetId, events: { some: { status: 'published', startsAt: { gt: new Date() } } } }, select: { businessName: true } });
+    const organizer = await prisma.organizerProfile.findFirst({ where: { id: gift.targetId, events: { some: { status: 'published', startsAt: { gt: new Date() } } } }, select: { id: true, businessName: true } });
     if (!organizer) throw Object.assign(new Error('Organizer unavailable'), { statusCode: 400 });
     targetName = organizer.businessName;
+    organizerId = organizer.id;
   }
+  return { gift: { ...gift, recipientEmail: gift.recipientEmail.toLowerCase() }, targetName, organizerId };
+}
+
+export async function prepareGiftQuote(input: unknown) {
+  const { gift, targetName } = await validateGiftPurchase(input);
   return {
-    gift: { ...gift, recipientEmail: gift.recipientEmail.toLowerCase() },
+    gift,
     targetName,
     giftValueMinor: gift.amountMinor,
     currency: gift.currency,
@@ -162,6 +169,20 @@ export async function prepareGiftQuote(input: unknown) {
   };
 }
 
+
+export async function prepareTick3tGiftFunding(userId: string, input: unknown) {
+  const buyer = await prisma.user.findUnique({ where: { id: userId }, select: { emailVerifiedAt: true } });
+  if (!buyer?.emailVerifiedAt) {
+    throw Object.assign(new Error('Verify your email before buying a gift card'), { statusCode: 403 });
+  }
+  const { gift, organizerId } = await validateGiftPurchase(input);
+  const { scope, targetId, recipientEmail, design, message, deliveryAt, amountMinor, currency } = gift;
+  const metadata = giftMetadata.parse({
+    type: 'gift_card', scope, recipientEmail, design, message, deliveryAt, organizerId,
+    eventId: scope === 'event' ? targetId : undefined,
+  });
+  return { metadata, amountMinor, currency };
+}
 
 // Discovery is deliberately limited to published future events.
 // Eligibility for actual stored-value issuance remains a separate policy.
@@ -276,7 +297,7 @@ export async function resendGiftNotification(userId: string, giftId: string) {
 
 // Trusted provider adapter entry point only. Evidence must already be authenticated.
 // No HTTP route may accept raw customer evidence for this operation.
-export async function confirmGiftFunding(paymentId: string, evidence: unknown) {
+export async function confirmGiftFunding(paymentId: string, evidence: unknown, options: { notify?: boolean } = {}) {
   const payment = await prisma.payment.findUnique({ where: { id: paymentId } });
   if (!payment || !payment.providerReference || !['pending', 'completed'].includes(payment.status)) throw unavailable();
   giftMetadata.parse(payment.metadataJson);
@@ -297,6 +318,7 @@ export async function confirmGiftFunding(paymentId: string, evidence: unknown) {
   }
   // Retrying verified evidence also repairs a crash between confirmation and issuance.
   const gift = await issueVerifiedGift(payment.id);
+  if (options.notify === false) return { giftId: gift.id, status: 'issued' };
   // Funding success is independent of notification availability.
   // Repeated trusted confirmations can retry queue submission.
   try {

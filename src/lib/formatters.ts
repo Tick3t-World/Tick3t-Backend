@@ -1,3 +1,4 @@
+import { onSale, saleSummary } from './sale-window';
 /**
  * Response formatters — shape Prisma objects into the canonical API responses
  * that all three clients (Tick3t mobile, digital-event-key-74, Vouch-mobile) expect.
@@ -43,12 +44,17 @@ function eventStatus(startsAt: Date, endsAt?: Date | null): 'upcoming' | 'active
  * original Prisma fields are kept alongside for consumers that need them.
  */
 export function formatEvent(e: any) {
-  const tiers = (e.ticketTiers ?? []).map((t: any) => ({
+  const now = new Date();
+  const sale = saleSummary(e.ticketTiers ?? [], new Date(e.startsAt), now);
+  const tiers = (new Date(e.startsAt) <= now ? [] : e.ticketTiers ?? []).filter((tier: any) => onSale(tier, now)).map((t: any) => ({
     ...t,
     perks: Array.isArray(t.perksJson) ? t.perksJson : [],
     benefits: Array.isArray(t.perksJson) ? t.perksJson : [],
   }));
 
+  // Keep sold-out tiers visible, but prefer an option that can still be purchased.
+  tiers.sort((a: any, b: any) => Number(a.remainingSupply === 0) - Number(b.remainingSupply === 0)
+    || Number(a.price) - Number(b.price));
   const lowestTier = tiers[0] ?? null;
   const totalRemaining = tiers.reduce((s: number, t: any) => s + (Number(t.remainingSupply) || 0), 0);
   const totalCapacity = Number(e.totalCapacity) || 0;
@@ -67,6 +73,7 @@ export function formatEvent(e: any) {
     venueAddress: e.venueAddress ?? null,
     locationCity: e.locationCity ?? null,
     locationCountry: e.locationCountry ?? null,
+    ...sale,
     totalCapacity,
     featured: e.featured ?? false,
     eventCode: e.eventCode ?? null,
@@ -81,6 +88,7 @@ export function formatEvent(e: any) {
     price: lowestTier ? Number(lowestTier.price) : 0, // Tick3t mobile: Event.price
     available: totalRemaining,                    // Tick3t mobile: Event.available
     total: totalCapacity,                         // Tick3t mobile: Event.total
+    waitlistCount: e._count?.waitlist ?? 0,
     attendees: (e._count?.tickets ?? e.totalSold ?? 0), // Tick3t mobile: Event.attendees
 
     // Organizer info flattened
@@ -88,7 +96,9 @@ export function formatEvent(e: any) {
     organizerName: e.organizer?.businessName ?? null,
     organizerLogoUrl: e.organizer?.businessLogoUrl ?? null,
     organizerContactEmail: e.organizer?.contactEmail ?? null,
-    isVerifiedOrganizer: e.organizer?.isVerified ?? false, // Tick3t mobile: Event.isVerifiedOrganizer
+    isVerifiedOrganizer: e.organizer?.verificationStatus === "verified", // Tick3t mobile: Event.isVerifiedOrganizer
+
+    purchaseLimitPerAccount: e.settings?.purchaseLimitPerAccount,
 
     // Metadata arrays
     tags: Array.isArray(e.tagsJson) ? e.tagsJson : [],
@@ -142,13 +152,17 @@ export function formatPurchasedTicket(t: any) {
   const now = new Date();
 
   let status: 'upcoming' | 'past' | 'cancelled' = 'upcoming';
-  if (t.status === 'cancelled' || t.status === 'refunded') status = 'cancelled';
-  else if (startsAt && startsAt < now) status = 'past';
+  if (event.status === 'cancelled' || t.status === 'cancelled' || t.status === 'refunded') status = 'cancelled';
+  else if (t.status !== 'valid' || (startsAt && startsAt < now)) status = 'past';
 
   return {
     // Raw fields
     id: t.id,
     ticketCode: t.ticketCode,
+    category: t.category,
+    currency: tier.currency ?? null,
+    eventStartsAt: startsAt,
+    purchasePrice: t.purchasePrice == null ? null : Number(t.purchasePrice),
     tonNftAddress: t.tonNftAddress ?? null,
     seatInfo: t.seatInfo ?? null,
     status: t.status,
@@ -159,7 +173,10 @@ export function formatPurchasedTicket(t: any) {
     eventTitle: event.title ?? null,
     eventDate: startsAt ? formatDate(startsAt) : null,
     eventTime: startsAt ? formatTime(startsAt) : null,
-    eventLocation: event.locationCity ?? event.venueName ?? null,
+    eventLocation: event.venueName ?? event.locationCity ?? null,
+    organizerName: event.organizer?.businessName ?? null,
+    ticketArtworkPath: event.ticketDesign && event.status === 'published'
+      ? '/events/' + encodeURIComponent(t.eventId) + '/ticket-artwork.png' : null,
     eventImage: event.coverImageUrl ?? null,
 
     // Tier info
@@ -175,7 +192,11 @@ export function formatPurchasedTicket(t: any) {
     vaultStatus: status,
 
     // Listing info (if on marketplace)
-    listing: t.listing ?? null,
+    listing: t.listing && t.listing.sellerId === t.ownerId &&
+      (t.listing.status === 'reserved' || (t.listing.status === 'active' && status === 'upcoming' &&
+        event.status === 'published' && (!t.listing.expiresAt || t.listing.expiresAt > now)))
+      ? { id: t.listing.id, status: t.listing.status, askingPrice: Number(t.listing.askingPrice),
+          expiresAt: t.listing.expiresAt ?? null } : null,
   };
 }
 
@@ -192,32 +213,38 @@ export function formatMarketplaceListing(l: any) {
     // Raw fields
     id: l.id,
     ticketId: l.ticketId,
+    description: l.description ?? null,
     askingPrice: Number(l.askingPrice),
     status: l.status,
-    createdAt: l.createdAt,
+    createdAt: l.listedAt,
     expiresAt: l.expiresAt ?? null,
+    eventStartsAt: event.startsAt ?? null,
 
     // Denormalized event info — Tick3t mobile: MarketplaceListing
-    eventId: event.id ?? null,
+    eventId: ticket.eventId ?? event.id ?? null,
     eventTitle: event.title ?? null,
     eventDate: event.startsAt ? formatDate(new Date(event.startsAt)) : null,
-    eventLocation: event.locationCity ?? event.venueName ?? null,
+    eventTime: event.startsAt ? formatTime(new Date(event.startsAt)) : null,
+    eventCity: event.locationCity ?? null,
+    currency: l.currency ?? "USD",
+    eventLocation: event.venueName ?? event.locationCity ?? null,
     eventImage: event.coverImageUrl ?? null,
     eventCategory: event.category ?? null,
 
     // Tier info
     tierName: tier.name ?? null,
     originalPrice: tier.price ? Number(tier.price) : null,
+    sandboxResaleEligible: l.currency === "USD" && !ticket.tonNftAddress,
     resalePrice: Number(l.askingPrice),   // Tick3t mobile: MarketplaceListing.resalePrice
 
     // Seller info
-    seller: seller.profile?.displayName ?? seller.email ?? null, // Tick3t: seller as string
-    sellerVerified: seller.organizerProfile ? true : false,      // Tick3t: sellerVerified
+    seller: seller.profile?.displayName ?? null,
+    sellerVerified: seller.organizerProfile?.verificationStatus === "verified",      // Tick3t: sellerVerified
     sellerId: l.sellerId,
 
     // Metadata
     quantity: 1,                          // always 1 per listing
-    listed: l.createdAt,                  // Tick3t: MarketplaceListing.listed
+    listed: l.listedAt,                  // Tick3t: MarketplaceListing.listed
     pendingOffers: l._count?.offers ?? 0,
   };
 }

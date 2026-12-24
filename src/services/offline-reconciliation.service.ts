@@ -29,7 +29,7 @@ export async function reconcileOfflineScan(userId:string, manifestId:string, env
           const ticket=association?await tx.ticket.findFirst({where:{id:association.ticketId,eventId:event.id},select:{id:true,qrCodeSecret:true}}):null;
           if(ticket && hashAdmissionCredential(signQrPayload(ticket.qrCodeSecret))===scan.credentialHash){
             ticketId=ticket.id;
-            const claimed=await tx.ticket.updateMany({where:{id:ticket.id,status:'valid',NOT:{listing:{is:{status:{in:['active','reserved']}}}}},data:{status:'used',usedAt:new Date()}});
+            const claimed=await tx.ticket.updateMany({where:{id:ticket.id,status:'valid',qrCodeSecret:ticket.qrCodeSecret,NOT:{listing:{is:{status:{in:['active','reserved']}}}}},data:{status:'used',usedAt:new Date()}});
             if(claimed.count===1){
               outcome='confirmed';reason='Central claim accepted';
               await tx.scanLog.create({data:{ticketId,eventId:event.id,scannerId:userId,result:'valid',syncedAt:new Date(),deviceInfo:{offline:true,manifestId,clientScanId:scan.clientScanId,capturedAt:scan.capturedAt}}});

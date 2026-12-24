@@ -11,6 +11,7 @@ import { config } from './config';
 // Routes
 import authRoutes from './routes/auth';
 import userRoutes from './routes/users';
+import supportRoutes from './routes/support';
 import organizerRoutes from './routes/organizers';
 import eventRoutes from './routes/events';
 import ticketRoutes from './routes/tickets';
@@ -25,6 +26,7 @@ import accountRoutes from './routes/account';
 import giftRoutes from './routes/gifts';
 import merchantRoutes from './routes/merchants';
 import vouchWsRoutes from './routes/vouch/websocket';
+import walletRoutes from './routes/wallet';
 
 export async function buildApp() {
   // Use pino-pretty for readable dev logs; fall back to plain JSON if not available.
@@ -45,7 +47,7 @@ export async function buildApp() {
     // In production restrict to known client origins.
     origin: config.isDev
       ? true
-      : [config.frontendUrl, config.vouchUrl].filter(origin => {
+      : [config.frontendUrl, config.vouchUrl, config.commandCenterUrl].filter(origin => {
           try { return new URL(origin).protocol === 'https:'; }
           catch { return false; }
         }),
@@ -145,6 +147,7 @@ export async function buildApp() {
   await app.register(organizerRoutes, { prefix: '/organizers' });
   await app.register(eventRoutes, { prefix: '/events' });
   await app.register(ticketRoutes, { prefix: '/tickets' });
+  await app.register(walletRoutes, { prefix: '/wallet' });
   await app.register(marketplaceRoutes, { prefix: '/marketplace' });
   await app.register(paymentRoutes, { prefix: '/payments' });
   await app.register(tonRoutes, { prefix: '/ton' });
@@ -155,6 +158,7 @@ export async function buildApp() {
   }
   await app.register(developerRoutes, { prefix: '/developer' });
   await app.register(adminRoutes, { prefix: '/admin' });
+  await app.register(supportRoutes, { prefix: '/support' });
   await app.register(accountRoutes, { prefix: '/account' });
   await app.register(giftRoutes, { prefix: '/gifts' });
   await app.register(merchantRoutes, { prefix: '/merchants' });

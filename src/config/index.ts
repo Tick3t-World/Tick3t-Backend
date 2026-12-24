@@ -19,6 +19,7 @@ export const config = {
 
   frontendUrl: optional('FRONTEND_URL', 'http://localhost:5173'),
   vouchUrl: optional('VOUCH_URL', 'http://localhost:5174'),
+  commandCenterUrl: optional('COMMAND_CENTER_URL', ''),
   apiBaseUrl: optional('API_BASE_URL', 'http://localhost:3000'),
 
   db: {
@@ -66,6 +67,7 @@ export const config = {
   },
 
   email: {
+    resendApiKey: optional('RESEND_API_KEY', ''),
     host: optional('SMTP_HOST', 'smtp.gmail.com'),
     port: parseInt(optional('SMTP_PORT', '587'), 10),
     user: optional('SMTP_USER', ''),

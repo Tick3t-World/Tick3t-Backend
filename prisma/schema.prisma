@@ -92,6 +92,7 @@ enum OfferStatus {
 
 enum PaymentMethod {
   paynow_zw
+  smilepay_zw
   ton_crypto
   bank_transfer
   free
@@ -168,6 +169,7 @@ enum NotificationType {
   ticket_purchased
   ticket_transferred
   event_reminder
+  event_published
   payout_processed
   offer_received
   offer_accepted
@@ -178,7 +180,35 @@ enum NotificationType {
 
 // ─── Auth & Users ────────────────────────────────────────────────────────────
 
+model OrganizerProInterest {
+  userId    String   @id
+  createdAt DateTime @default(now())
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("organizer_pro_interest")
+}
+
+model SupportMessage {
+  id        Int      @id @default(autoincrement())
+  userId    String
+  authorId  String
+  clientKey String
+  fromStaff Boolean
+  topic     String
+  body      String
+  createdAt DateTime @default(now())
+  user      User @relation("SupportOwner", fields: [userId], references: [id], onDelete: Cascade)
+  author    User @relation("SupportAuthor", fields: [authorId], references: [id], onDelete: Cascade)
+
+  @@unique([authorId, clientKey])
+  @@index([userId, id])
+  @@map("support_messages")
+}
+
 model User {
+  supportMessages SupportMessage[] @relation("SupportOwner")
+  sentSupportMessages SupportMessage[] @relation("SupportAuthor")
+  organizerProInterest OrganizerProInterest?
   id              String   @id @default(cuid())
   email           String   @unique
   passwordHash    String?
@@ -210,6 +240,12 @@ model User {
   apiKeys             ApiKey[]
   webhooks            Webhook[]
   reviews             EventReview[]
+  partyInvites        PartyInvite[]
+  partyConnectionsFirst PartyConnection[] @relation("PartyConnectionFirst")
+  partyConnectionsSecond PartyConnection[] @relation("PartyConnectionSecond")
+  partyEventShares    PartyEventShare[]
+  organizerFollows    OrganizerFollow[]
+  savedEvents         SavedEvent[]
   waitlistEntries     WaitlistEntry[]
   notifications       Notification[]
 
@@ -227,6 +263,10 @@ model Profile {
   id             String   @id
   displayName    String?
   avatarUrl      String?
+  bannerUrl      String?
+  notificationPreferences Json @default("{}")
+  socialHandles Json @default("{}")
+  primarySocial String?
   phone          String?
   bio            String?
   tonWalletAddress String?
@@ -258,6 +298,7 @@ model OrganizerProfile {
   contactPhone       String?
   tonWalletAddress   String?
   bankDetails        Json?
+  eventDraft         Json?
   verificationStatus VerificationStatus @default(unverified)
   verifiedAt         DateTime?
   createdAt          DateTime           @default(now())
@@ -265,6 +306,7 @@ model OrganizerProfile {
 
   user   User    @relation(fields: [id], references: [id], onDelete: Cascade)
   events Event[]
+  followers OrganizerFollow[]
 
   giftCards GiftCard[]
 
@@ -301,7 +343,18 @@ model PasswordResetToken {
 
 // ─── Events ──────────────────────────────────────────────────────────────────
 
+model EventTicketDesign {
+  eventId String @id
+  event   Event  @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  artwork Bytes
+  design  Json
+
+  @@map("event_ticket_designs")
+}
+
 model Event {
+  ticketDesign   EventTicketDesign?
+  featured       Boolean       @default(false)
   id             String        @id @default(cuid())
   organizerId    String
   title          String
@@ -331,6 +384,9 @@ model Event {
   webhooks        Webhook[]
   reviews         EventReview[]
   waitlist        WaitlistEntry[]
+  savedBy         SavedEvent[]
+  partyShares     PartyEventShare[]
+  smileTicketCheckouts SmileTicketCheckout[]
 
   giftCards GiftCard[]
 
@@ -361,6 +417,7 @@ model TicketTier {
 
   event   Event    @relation(fields: [eventId], references: [id], onDelete: Cascade)
   tickets Ticket[]
+  smileTicketCheckouts SmileTicketCheckout[]
 
   @@index([eventId])
   @@map("ticket_tiers")
@@ -439,6 +496,7 @@ model MarketplaceListing {
   ticket  Ticket             @relation(fields: [ticketId], references: [id])
   seller  User               @relation(fields: [sellerId], references: [id])
   offers  MarketplaceOffer[]
+  smileResaleCheckouts SmileResaleCheckout[]
 
   @@index([sellerId])
   @@index([status])
@@ -446,20 +504,24 @@ model MarketplaceListing {
 }
 
 model MarketplaceOffer {
-  id          String      @id @default(cuid())
-  listingId   String
-  buyerId     String
-  offerAmount Decimal     @db.Decimal(10, 2)
-  note        String?
-  status      OfferStatus @default(pending)
-  createdAt   DateTime    @default(now())
-  respondedAt DateTime?
+  id               String      @id @default(cuid())
+  listingId        String
+  buyerId          String
+  sellerId         String?
+  offerAmount      Decimal     @db.Decimal(10, 2)
+  note             String?
+  status           OfferStatus @default(pending)
+  createdAt        DateTime    @default(now())
+  respondedAt      DateTime?
+  sandboxAcceptedAt DateTime?
 
-  listing MarketplaceListing @relation(fields: [listingId], references: [id], onDelete: Cascade)
-  buyer   User               @relation(fields: [buyerId], references: [id])
+  listing              MarketplaceListing    @relation(fields: [listingId], references: [id], onDelete: Cascade)
+  buyer                User                  @relation(fields: [buyerId], references: [id])
+  smileResaleCheckouts SmileResaleCheckout[]
 
   @@index([listingId])
   @@index([buyerId])
+  @@index([sellerId])
   @@map("marketplace_offers")
 }
 
@@ -491,6 +553,8 @@ model Payment {
   retailVoucher RetailVoucherEntitlement?
   retailFundingHold RetailFundingHold?
   giftCheckoutKey GiftCheckoutKey?
+  smileTicketCheckout SmileTicketCheckout?
+  smileResaleCheckout SmileResaleCheckout?
   giftCard GiftCard?
 
   voucherRedemption VoucherRedemption?
@@ -503,6 +567,7 @@ model Payment {
 }
 
 model Payout {
+  requestKey    String?
   id            String              @id @default(cuid())
   recipientId   String
   recipientType PayoutRecipientType
@@ -519,6 +584,7 @@ model Payout {
   recipient User @relation(fields: [recipientId], references: [id])
 
   @@index([recipientId])
+  @@unique([recipientId, requestKey])
   @@map("payouts")
 }
 
@@ -715,6 +781,7 @@ model WaitlistEntry {
 }
 
 model Notification {
+  dismissedAt DateTime?
   id        String           @id @default(cuid())
   userId    String
   type      NotificationType
@@ -727,6 +794,7 @@ model Notification {
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId, readAt])
+  @@index([userId, dismissedAt, createdAt, id])
   @@map("notifications")
 }
 
@@ -1061,6 +1129,7 @@ model GiftCheckoutKey {
   key String
   fingerprint String
   paymentId String @unique
+  redirectUrl String?
   createdAt DateTime @default(now())
   payment Payment @relation(fields: [paymentId], references: [id], onDelete: Restrict)
   @@id([userId, key])
@@ -1271,4 +1340,95 @@ model OfflineManifestCredential {
   manifest OfflineManifestAudit @relation(fields: [manifestId], references: [id], onDelete: Restrict)
   @@id([manifestId, credentialHash])
   @@map("offline_manifest_credentials")
+}
+
+model OrganizerFollow {
+  userId String
+  organizerId String
+  createdAt DateTime @default(now())
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  organizer OrganizerProfile @relation(fields: [organizerId], references: [id], onDelete: Cascade)
+
+  @@id([userId, organizerId])
+  @@index([organizerId])
+  @@map("organizer_follows")
+}
+
+model SavedEvent {
+  userId String
+  eventId String
+  createdAt DateTime @default(now())
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  event Event @relation(fields: [eventId], references: [id], onDelete: Cascade)
+
+  @@id([userId, eventId])
+  @@index([eventId])
+  @@map("saved_events")
+}
+
+model PartyInvite {
+  tokenHash String   @id
+  inviterId String
+  expiresAt DateTime
+  usedAt    DateTime?
+  inviter   User     @relation(fields: [inviterId], references: [id], onDelete: Cascade)
+
+  @@index([inviterId])
+  @@map("party_invites")
+}
+
+model PartyConnection {
+  firstUserId  String
+  secondUserId String
+  createdAt    DateTime @default(now())
+  firstUser    User     @relation("PartyConnectionFirst", fields: [firstUserId], references: [id], onDelete: Cascade)
+  secondUser   User     @relation("PartyConnectionSecond", fields: [secondUserId], references: [id], onDelete: Cascade)
+
+  @@id([firstUserId, secondUserId])
+  @@index([secondUserId])
+  @@map("party_connections")
+}
+
+model PartyEventShare {
+  userId  String
+  eventId String
+  user    User  @relation(fields: [userId], references: [id], onDelete: Cascade)
+  event   Event @relation(fields: [eventId], references: [id], onDelete: Cascade)
+
+  @@id([userId, eventId])
+  @@index([eventId])
+  @@map("party_event_shares")
+}
+
+model SmileTicketCheckout {
+  paymentId String @id
+  eventId String
+  ticketTierId String
+  quantity Int
+  redirectUrl String?
+  releasedAt DateTime?
+
+  payment Payment @relation(fields: [paymentId], references: [id], onDelete: Restrict)
+  event Event @relation(fields: [eventId], references: [id], onDelete: Restrict)
+  ticketTier TicketTier @relation(fields: [ticketTierId], references: [id], onDelete: Restrict)
+
+  @@index([eventId])
+  @@map("smile_ticket_checkouts")
+}
+
+model SmileResaleCheckout {
+  paymentId String @id
+  listingId String
+  sellerId String
+  offerId String?
+  redirectUrl String?
+  resolvedAt DateTime?
+
+  payment Payment @relation(fields: [paymentId], references: [id], onDelete: Restrict)
+  listing MarketplaceListing @relation(fields: [listingId], references: [id], onDelete: Restrict)
+  offer MarketplaceOffer? @relation(fields: [offerId], references: [id], onDelete: Restrict)
+
+  @@index([listingId])
+  @@index([offerId])
+  @@map("smile_resale_checkouts")
 }

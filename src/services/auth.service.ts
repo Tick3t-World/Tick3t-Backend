@@ -72,12 +72,56 @@ export async function registerUser(input: {
   const refreshToken = signRefreshToken(tokenBase);
   await storeRefreshToken(user.id, refreshToken);
 
-  // Send verification email (async)
-  const verifyLink = `${config.frontendUrl}/verify-email?token=placeholder`;
-  const tpl = verifyEmailTemplate(input.displayName, verifyLink);
-  dispatchEmail({ to: user.email, ...tpl }).catch(() => {});
+  sendVerificationEmail(user.id, user.email, input.displayName).catch((error) => {
+    console.error('[Auth] Could not queue registration verification email', error);
+  });
 
   return { user: sanitizeUser(user), accessToken, refreshToken };
+}
+
+function emailVerificationKey() {
+  return createHmac('sha256', config.jwt.accessSecret).update('tick3t.email-verification.v1').digest();
+}
+
+function sendVerificationEmail(userId: string, email: string, displayName: string) {
+  const token = jwt.sign({ email }, emailVerificationKey(), {
+    algorithm: 'HS256',
+    expiresIn: '24h',
+    subject: userId,
+  });
+  const link = new URL('/verify-email', config.frontendUrl);
+  link.hash = new URLSearchParams({ token }).toString();
+  return dispatchEmail({ to: email, ...verifyEmailTemplate(displayName, link.toString()) });
+}
+
+export async function requestEmailVerification(userId: string) {
+  const user = await prisma.user.findUnique({
+    where: { id: userId },
+    select: { email: true, emailVerifiedAt: true, profile: { select: { displayName: true } } },
+  });
+  if (!user || user.emailVerifiedAt) return;
+  const queued = await sendVerificationEmail(userId, user.email, user.profile?.displayName ?? 'there');
+  if (!queued) throw Object.assign(new Error('Email delivery is unavailable'), { statusCode: 503 });
+}
+
+export async function verifyEmail(token: string) {
+  const invalid = () => Object.assign(new Error('Invalid or expired verification link'), { statusCode: 400 });
+  let payload: string | jwt.JwtPayload;
+  try {
+    payload = jwt.verify(token, emailVerificationKey(), { algorithms: ['HS256'] });
+  } catch {
+    throw invalid();
+  }
+  if (typeof payload === 'string' || !payload.sub || typeof payload.email !== 'string') throw invalid();
+
+  const account = { id: payload.sub, email: payload.email };
+  const result = await prisma.user.updateMany({
+    where: { ...account, emailVerifiedAt: null },
+    data: { emailVerifiedAt: new Date() },
+  });
+  if (result.count === 0 && !(await prisma.user.findFirst({ where: account, select: { id: true } }))) {
+    throw invalid();
+  }
 }
 
 // ─── Login ───────────────────────────────────────────────────────────────────
