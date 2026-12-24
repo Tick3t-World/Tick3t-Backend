@@ -7,10 +7,12 @@ import websocket from '@fastify/websocket';
 import swagger from '@fastify/swagger';
 import swaggerUi from '@fastify/swagger-ui';
 import { config } from './config';
+import { createDiscovery } from './services/external-discovery';
 
 // Routes
 import authRoutes from './routes/auth';
 import userRoutes from './routes/users';
+import supportRoutes from './routes/support';
 import organizerRoutes from './routes/organizers';
 import eventRoutes from './routes/events';
 import ticketRoutes from './routes/tickets';
@@ -25,6 +27,7 @@ import accountRoutes from './routes/account';
 import giftRoutes from './routes/gifts';
 import merchantRoutes from './routes/merchants';
 import vouchWsRoutes from './routes/vouch/websocket';
+import walletRoutes from './routes/wallet';
 
 export async function buildApp() {
   // Use pino-pretty for readable dev logs; fall back to plain JSON if not available.
@@ -138,6 +141,18 @@ export async function buildApp() {
     docs: '/docs',
   }));
 
+  const discovery = createDiscovery();
+  app.get('/discovery/places', async (_request, reply) => {
+    reply.header('Cache-Control', 'no-store');
+    return { places: discovery.places };
+  });
+  app.get<{ Querystring: { place?: string } }>('/discovery/external-events', async (request, reply) => {
+    reply.header('Cache-Control', 'no-store');
+    const place = discovery.places.find(p => p.id === request.query.place);
+    if (!place) return reply.code(404).send({ error: 'Discovery location unavailable' });
+    return discovery.get(place);
+  });
+
   // ─── Routes ──────────────────────────────────────────────────────────────────
 
   await app.register(authRoutes, { prefix: '/auth' });
@@ -145,6 +160,7 @@ export async function buildApp() {
   await app.register(organizerRoutes, { prefix: '/organizers' });
   await app.register(eventRoutes, { prefix: '/events' });
   await app.register(ticketRoutes, { prefix: '/tickets' });
+  await app.register(walletRoutes, { prefix: '/wallet' });
   await app.register(marketplaceRoutes, { prefix: '/marketplace' });
   await app.register(paymentRoutes, { prefix: '/payments' });
   await app.register(tonRoutes, { prefix: '/ton' });
@@ -155,6 +171,7 @@ export async function buildApp() {
   }
   await app.register(developerRoutes, { prefix: '/developer' });
   await app.register(adminRoutes, { prefix: '/admin' });
+  await app.register(supportRoutes, { prefix: '/support' });
   await app.register(accountRoutes, { prefix: '/account' });
   await app.register(giftRoutes, { prefix: '/gifts' });
   await app.register(merchantRoutes, { prefix: '/merchants' });

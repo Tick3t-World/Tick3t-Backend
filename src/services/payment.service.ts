@@ -1,3 +1,4 @@
+import { onSale } from '../lib/sale-window';
 import {confirmPaynowGiftCallback} from './gift-provider-adapter';
 import { randomBytes } from 'crypto';
 import prisma from '../lib/prisma';
@@ -27,7 +28,7 @@ export async function initiateTicketPurchase(opts: {
   if (tier.remainingSupply < opts.quantity) {
     throw Object.assign(new Error(`Only ${tier.remainingSupply} tickets remaining`), { statusCode: 400 });
   }
-  if (tier.event.status !== 'published') {
+  if (tier.event.status !== 'published' || tier.event.startsAt <= new Date() || !onSale(tier, new Date())) {
     throw Object.assign(new Error('Event is not available for purchase'), { statusCode: 400 });
   }
 
@@ -205,7 +206,7 @@ export async function handlePaynowWebhook(body: Record<string, string>) {
   const paymentId = parts[parts.length - 1];
 
   const payment = await prisma.payment.findUnique({ where: { id: paymentId } });
-  if (!payment) return { received: true };
+  if (!payment || payment.paymentMethod !== 'paynow_zw') return { received: true };
 
   const isPaid = status?.toLowerCase() === 'paid' || status?.toLowerCase() === 'awaiting delivery';
 

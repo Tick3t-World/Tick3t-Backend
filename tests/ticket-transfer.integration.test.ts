@@ -44,6 +44,17 @@ test('ticket listing and transfer preserve a single valid admission credential',
     const list = () => app.inject({
       method: 'POST', url: '/marketplace/listings', headers, payload: { ticketId: ticket.id, askingPrice: 12 },
     });
+    await prisma.event.update({ where: { id: event.id }, data: { settings: { transferCooldownHours: 1 } } });
+    assert.equal((await transfer()).statusCode, 409);
+    assert.equal((await list()).statusCode, 409);
+    const organizerHeaders = { authorization: 'Bearer ' + signAccessToken({ sub: owner.id, email: owner.email, role: 'organizer' }) };
+    const change = (settings: object) => app.inject({ method: 'PUT', url: '/events/' + event.id, headers: organizerHeaders, payload: { settings } });
+    assert.equal((await change({ transferCooldownHours: -1 })).statusCode, 400);
+    assert.equal((await change({ transferCooldownHours: 2 })).statusCode, 409);
+    assert.equal((await change({ purchaseLimitPerAccount: 2 })).statusCode, 200);
+    const lockedVault = await app.inject({ url: '/tickets/vault', headers });
+    assert.equal(lockedVault.json().tickets[0].transferUnlockAt, new Date(ticket.createdAt.getTime() + 3600000).toISOString());
+    await prisma.ticket.update({ where: { id: ticket.id }, data: { createdAt: new Date(Date.now() - 7200000) } });
     const listing = await list();
     assert.equal(listing.statusCode, 201, listing.body);
     assert.equal((await list()).statusCode, 409);
@@ -56,8 +67,14 @@ test('ticket listing and transfer preserve a single valid admission credential',
     assert.equal(valid.length, 1);
     assert.equal(valid[0].ownerId, recipient.id);
     assert.equal(valid[0].seatInfo, 'A1');
+    const recipientToken = signAccessToken({ sub: recipient.id, email: recipient.email, role: 'user' });
+    const immediate = await app.inject({ method: 'POST', url: '/tickets/' + valid[0].id + '/transfer',
+      headers: { authorization: 'Bearer ' + recipientToken }, payload: { toEmail: owner.email } });
+    assert.equal(immediate.statusCode, 409);
     assert.notEqual(valid[0].qrCodeSecret, ticket.qrCodeSecret);
     assert.equal((await app.inject({ url: `/tickets/${ticket.id}/qr`, headers })).statusCode, 400);
+    const purchaseStatus = await app.inject({ url: '/events/' + event.id + '/purchase-status', headers });
+    assert.equal(purchaseStatus.json().purchasedQuantity, 1);
     const vault = await app.inject({ url: '/tickets/vault', headers });
     assert.equal(vault.statusCode, 200, vault.body);
     assert.deepEqual(vault.json().tickets, []);
