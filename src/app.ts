@@ -7,6 +7,7 @@ import websocket from '@fastify/websocket';
 import swagger from '@fastify/swagger';
 import swaggerUi from '@fastify/swagger-ui';
 import { config } from './config';
+import { createDiscovery } from './services/external-discovery';
 
 // Routes
 import authRoutes from './routes/auth';
@@ -139,6 +140,18 @@ export async function buildApp() {
     version: '1.0.0',
     docs: '/docs',
   }));
+
+  const discovery = createDiscovery();
+  app.get('/discovery/places', async (_request, reply) => {
+    reply.header('Cache-Control', 'no-store');
+    return { places: discovery.places };
+  });
+  app.get<{ Querystring: { place?: string } }>('/discovery/external-events', async (request, reply) => {
+    reply.header('Cache-Control', 'no-store');
+    const place = discovery.places.find(p => p.id === request.query.place);
+    if (!place) return reply.code(404).send({ error: 'Discovery location unavailable' });
+    return discovery.get(place);
+  });
 
   // ─── Routes ──────────────────────────────────────────────────────────────────
 
